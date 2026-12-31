@@ -143,7 +143,6 @@ export function CounterSettings() {
       orderNo: string;
       createdAt: string;
       sellerName: string;
-      seller2Name: string;
       paymentMethod: string;
       paymentLabel: string;
       salesAmount: number;
@@ -163,7 +162,7 @@ export function CounterSettings() {
     };
     type ExportShift = {
       shiftDate: string;
-      shiftCode: string;
+      shiftLabel: string;
       staffName: string;
       startsAt: string;
       endsAt: string;
@@ -184,7 +183,7 @@ export function CounterSettings() {
       (result.data.orders as ExportOrder[]).map((order) => ({
         單號: order.orderNo,
         時間: order.createdAt,
-        銷售: order.sellerName + (order.seller2Name ? `、${order.seller2Name}` : ""),
+        銷售: order.sellerName,
         付款: order.paymentLabel,
         銷售金額: order.salesAmount,
         組合折抵: order.bundleDiscountAmount,
@@ -209,7 +208,7 @@ export function CounterSettings() {
       "班表",
       (result.data.shifts as ExportShift[]).map((shift) => ({
         日期: shift.shiftDate,
-        班別: shift.shiftCode,
+        班別: shift.shiftLabel,
         員工: shift.staffName,
         開始: shift.startsAt,
         結束: shift.endsAt,

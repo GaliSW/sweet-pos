@@ -1535,6 +1535,37 @@ tbody tr:last-child td {
   font-size: 11px;
 }
 
+.staff-picker ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.staff-picker li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 12px;
+  border-radius: 999px;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.staff-picker li button {
+  min-width: 36px;
+  min-height: 36px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font-size: 18px;
+  cursor: pointer;
+}
+
 .schedule-editor {
   position: sticky;
   top: 84px;
