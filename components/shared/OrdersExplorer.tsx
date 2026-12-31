@@ -89,6 +89,8 @@ type EditDraft = {
     productName: string;
     spec: string;
     quantity: number;
+    // 數量輸入框被清空、尚未輸入新數字;此時保留該列但不可儲存
+    quantityBlank?: boolean;
     giftFlavors: GiftFlavor[];
   }>;
 };
@@ -102,7 +104,12 @@ type BackfillDraft = {
   discountId: string;
   manualDiscount: string;
   note: string;
-  items: Array<{ productId: string; productName: string; quantity: number }>;
+  items: Array<{
+    productId: string;
+    productName: string;
+    quantity: number;
+    quantityBlank?: boolean;
+  }>;
 };
 
 const crackerName = "經典原味蔥軋餅";
@@ -123,8 +130,6 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   const [detailOrder, setDetailOrder] = useState<OrderRow | null>(null);
   const [editDraft, setEditDraft] = useState<EditDraft | null>(null);
   const [backfillDraft, setBackfillDraft] = useState<BackfillDraft | null>(null);
-  // 編輯/補單視窗中,數量輸入框被清空、尚未輸入新數字的列;此時保留原數量,避免整列被移除
-  const [clearedQtyIndex, setClearedQtyIndex] = useState<number | null>(null);
   const [status, setStatus] = useState("讀取訂單中...");
   const [working, setWorking] = useState(false);
 
@@ -255,7 +260,6 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   }
 
   function startEdit(order: OrderRow) {
-    setClearedQtyIndex(null);
     setEditDraft({
       orderId: order.id,
       orderNo: order.orderNo,
@@ -278,8 +282,18 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
     });
   }
 
+  function clearDraftQuantity(index: number) {
+    setEditDraft((current) =>
+      current && {
+        ...current,
+        items: current.items.map((item, itemIndex) =>
+          itemIndex === index ? { ...item, quantityBlank: true } : item
+        )
+      }
+    );
+  }
+
   function updateDraftQuantity(index: number, quantity: number) {
-    setClearedQtyIndex(null);
     setEditDraft((current) => {
       if (!current) return current;
 
@@ -288,7 +302,9 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
       return {
         ...current,
         items: current.items
-          .map((item, itemIndex) => (itemIndex === index ? { ...item, quantity: next } : item))
+          .map((item, itemIndex) =>
+            itemIndex === index ? { ...item, quantity: next, quantityBlank: false } : item
+          )
           .filter((item) => item.quantity > 0)
       };
     });
@@ -299,7 +315,6 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
 
     if (!product) return;
 
-    setClearedQtyIndex(null);
     setEditDraft((current) => {
       if (!current) return current;
 
@@ -311,7 +326,9 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
         return {
           ...current,
           items: current.items.map((item, index) =>
-            index === existingIndex ? { ...item, quantity: item.quantity + 1 } : item
+            index === existingIndex
+              ? { ...item, quantity: item.quantity + 1, quantityBlank: false }
+              : item
           )
         };
       }
@@ -373,7 +390,6 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   }
 
   function startBackfill() {
-    setClearedQtyIndex(null);
     setBackfillDraft({
       counterId: counterId !== "all" ? counterId : counters[0]?.id ?? "",
       createdAt: toDatetimeLocal(new Date().toISOString()),
@@ -391,7 +407,6 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
 
     if (!product) return;
 
-    setClearedQtyIndex(null);
     setBackfillDraft((current) => {
       if (!current) return current;
 
@@ -401,7 +416,9 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
         return {
           ...current,
           items: current.items.map((item, index) =>
-            index === existingIndex ? { ...item, quantity: item.quantity + 1 } : item
+            index === existingIndex
+              ? { ...item, quantity: item.quantity + 1, quantityBlank: false }
+              : item
           )
         };
       }
@@ -413,8 +430,18 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
     });
   }
 
+  function clearBackfillQuantity(index: number) {
+    setBackfillDraft((current) =>
+      current && {
+        ...current,
+        items: current.items.map((item, itemIndex) =>
+          itemIndex === index ? { ...item, quantityBlank: true } : item
+        )
+      }
+    );
+  }
+
   function updateBackfillQuantity(index: number, quantity: number) {
-    setClearedQtyIndex(null);
     setBackfillDraft((current) => {
       if (!current) return current;
 
@@ -423,7 +450,9 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
       return {
         ...current,
         items: current.items
-          .map((item, itemIndex) => (itemIndex === index ? { ...item, quantity: next } : item))
+          .map((item, itemIndex) =>
+            itemIndex === index ? { ...item, quantity: next, quantityBlank: false } : item
+          )
           .filter((item) => item.quantity > 0)
       };
     });
@@ -854,11 +883,10 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
                           <input
                             className="qty-input"
                             inputMode="numeric"
-                            value={clearedQtyIndex === index ? "" : item.quantity}
-                            onBlur={() => setClearedQtyIndex(null)}
+                            value={item.quantityBlank ? "" : item.quantity}
                             onChange={(event) => {
                               if (event.target.value === "") {
-                                setClearedQtyIndex(index);
+                                clearDraftQuantity(index);
                                 return;
                               }
 
@@ -913,11 +941,15 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
               </button>
               <button
                 className="primary-action"
-                disabled={working}
+                disabled={working || editDraft.items.some((item) => item.quantityBlank)}
                 onClick={saveEdit}
                 type="button"
               >
-                {working ? "儲存中..." : "儲存修改"}
+                {working
+                  ? "儲存中..."
+                  : editDraft.items.some((item) => item.quantityBlank)
+                    ? "請輸入數量"
+                    : "儲存修改"}
               </button>
             </div>
           </section>
@@ -1057,11 +1089,10 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
                           <input
                             className="qty-input"
                             inputMode="numeric"
-                            value={clearedQtyIndex === index ? "" : item.quantity}
-                            onBlur={() => setClearedQtyIndex(null)}
+                            value={item.quantityBlank ? "" : item.quantity}
                             onChange={(event) => {
                               if (event.target.value === "") {
-                                setClearedQtyIndex(index);
+                                clearBackfillQuantity(index);
                                 return;
                               }
 
@@ -1125,11 +1156,15 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
               </button>
               <button
                 className="primary-action"
-                disabled={working}
+                disabled={working || backfillDraft.items.some((item) => item.quantityBlank)}
                 onClick={submitBackfill}
                 type="button"
               >
-                {working ? "補單中..." : "送出補單"}
+                {working
+                  ? "補單中..."
+                  : backfillDraft.items.some((item) => item.quantityBlank)
+                    ? "請輸入數量"
+                    : "送出補單"}
               </button>
             </div>
           </section>
