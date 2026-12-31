@@ -3,6 +3,7 @@ import {
   apiClient,
   ensureServer,
   loginCookie,
+  suspendTodayShifts,
   taipeiToday,
   MANAGER_EMAIL,
   PASSWORD,
@@ -29,6 +30,7 @@ let e2eBoxProductId = "";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 let originalSettings: any;
+let restoreShifts: (() => Promise<void>) | undefined;
 
 async function fetchOrders(params = ""): Promise<any[]> {
   const result = await manager.get(
@@ -72,6 +74,8 @@ beforeAll(async () => {
   originalSettings = ((await manager.get("/api/schedule-settings")).data as any).settings;
   await manager.patch("/api/schedule-settings", { splitEnabled: true, maxConcurrentStaff: 3 });
 
+  restoreShifts = await suspendTodayShifts(manager);
+
   // 建測試櫃位
   const created = await manager.post("/api/counters", {
     name: `${COUNTER_PREFIX}-${Date.now()}`,
@@ -100,6 +104,8 @@ afterAll(async () => {
   if (bundleId) await manager.del("/api/bundles", { id: bundleId });
   // 先刪櫃位(連同訂單/庫存紀錄),測試商品才能真刪而非停用
   if (counterId) await manager.del("/api/counters", { id: counterId, force: true });
+  // 測試櫃刪除後才還原,避免與測試班次重疊
+  await restoreShifts?.();
   if (e2eBoxProductId) await manager.del("/api/products", { id: e2eBoxProductId });
 });
 

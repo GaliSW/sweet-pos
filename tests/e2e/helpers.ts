@@ -82,6 +82,46 @@ export function taipeiToday(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Taipei" });
 }
 
+// 發布班表會檢查同一人跨櫃位重疊,seed 或本地既有的今日班次會擋住測試建班。
+// 先把今日已發布班次轉為草稿,回傳的函式負責還原。
+export async function suspendTodayShifts(manager: Api): Promise<() => Promise<void>> {
+  type Shift = {
+    counterId: string;
+    staffId: string;
+    shiftDate: string;
+    shiftCode: string;
+    startsAt: string;
+    endsAt: string;
+    published: boolean;
+  };
+  const today = taipeiToday();
+  const result = await manager.get(`/api/shifts?month=${today.slice(0, 7)}`);
+
+  if (!result.ok) throw new Error(`無法讀取今日班次:${result.error}`);
+
+  const slots = new Map<string, Shift & { staffIds: string[] }>();
+
+  for (const shift of (result.data?.shifts ?? []) as Shift[]) {
+    if (shift.shiftDate !== today || !shift.published) continue;
+
+    const key = `${shift.counterId}|${shift.shiftCode}`;
+    const slot = slots.get(key) ?? { ...shift, staffIds: [] };
+    slot.staffIds.push(shift.staffId);
+    slots.set(key, slot);
+  }
+
+  const save = async (published: boolean) => {
+    for (const slot of slots.values()) {
+      const saved = await manager.post("/api/shifts", { ...slot, published });
+
+      if (!saved.ok) throw new Error(`無法更新今日班次:${saved.error}`);
+    }
+  };
+
+  await save(false);
+  return () => save(true);
+}
+
 // 確保 dev server 活著,否則直接給出可行動的錯誤訊息
 export async function ensureServer(): Promise<void> {
   try {

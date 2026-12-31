@@ -3,6 +3,7 @@ import {
   apiClient,
   ensureServer,
   loginCookie,
+  suspendTodayShifts,
   taipeiToday,
   MANAGER_EMAIL,
   PASSWORD,
@@ -21,6 +22,7 @@ let manager: Api;
 let staff: Api;
 let counterId = "";
 let originalSettings: any;
+let restoreShifts: (() => Promise<void>) | undefined;
 let customCode = "";
 
 beforeAll(async () => {
@@ -40,6 +42,8 @@ beforeAll(async () => {
   originalSettings = (settings.data as any).settings;
   await manager.patch("/api/schedule-settings", { splitEnabled: true, maxConcurrentStaff: 3 });
 
+  restoreShifts = await suspendTodayShifts(manager);
+
   const created = await manager.post("/api/counters", {
     name: `${COUNTER_PREFIX}-${Date.now()}`,
     isActive: true
@@ -51,6 +55,8 @@ beforeAll(async () => {
 afterAll(async () => {
   if (originalSettings) await manager.patch("/api/schedule-settings", originalSettings);
   if (counterId) await manager.del("/api/counters", { id: counterId, force: true });
+  // 測試櫃刪除後才還原,避免與測試班次重疊
+  await restoreShifts?.();
   if (customCode) {
     await manager.patch("/api/shift-types", {
       code: customCode,
