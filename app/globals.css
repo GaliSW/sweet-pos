@@ -1500,6 +1500,8 @@ tbody tr:last-child td {
   font-weight: 900;
   line-height: 1.35;
   text-align: left;
+  color: var(--ink-soft);
+  background: var(--soft);
   border: 2px solid transparent;
   display: grid;
   gap: 2px;
@@ -1513,6 +1515,11 @@ tbody tr:last-child td {
 .shift.morning {
   color: var(--info);
   background: var(--info-soft);
+}
+
+.shift.midday {
+  color: var(--success);
+  background: var(--success-soft);
 }
 
 .shift.evening {
@@ -1533,6 +1540,42 @@ tbody tr:last-child td {
   color: inherit;
   opacity: 0.78;
   font-size: 11px;
+}
+
+/* 衝突訊息較長,換行避免撐寬編輯面板 */
+.schedule-summary .pill {
+  white-space: normal;
+}
+
+.staff-picker ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.staff-picker li {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 12px;
+  border-radius: 999px;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.staff-picker li button {
+  min-width: 36px;
+  min-height: 36px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font-size: 18px;
+  cursor: pointer;
 }
 
 .schedule-editor {
@@ -1922,10 +1965,10 @@ tbody tr:last-child td {
     grid-template-columns: 1fr;
   }
 
-  /* 每天一列:日期(含星期) | 早班 | 晚班 */
+  /* 每天一列:日期(含星期) | 各班別 */
   .day {
     min-height: 0;
-    grid-template-columns: 58px 1fr 1fr;
+    grid-template-columns: 58px repeat(var(--shift-count, 2), minmax(0, 1fr));
     align-items: center;
     gap: 6px;
     padding: 8px 10px;
@@ -2087,6 +2130,7 @@ tbody tr:last-child td {
 }
 
 .type-settings td input[type="text"],
+.type-settings td input[type="time"],
 .type-settings td select {
   min-height: 36px;
   border: 1px solid var(--line-strong);
@@ -2103,6 +2147,7 @@ tbody tr:last-child td {
 }
 
 .type-settings td input[type="text"]:focus,
+.type-settings td input[type="time"]:focus,
 .type-settings td select:focus {
   outline: none;
   border-color: var(--accent);

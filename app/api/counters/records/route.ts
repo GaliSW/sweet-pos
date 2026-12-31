@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/guards";
+import { fetchAllPages } from "@/lib/backend/fetch-all-pages";
+import { joinSellerNames, mapOrderSellers } from "@/lib/backend/order-sellers";
 import { relationDisplayName, relationName } from "@/lib/backend/query-helpers";
 import { createSupabaseAdminClient, hasSupabaseAdminEnv } from "@/lib/db/server";
 import { resolvePaymentLabel } from "@/lib/domain/payment-methods";
 
 // 匯出指定櫃位的全部歷史紀錄(訂單/品項/班表/庫存異動),
-// 供「永久刪除櫃位」前先下載備份。
+// 供「永久刪除櫃位」前先下載備份,因此必須分頁讀完,不可漏資料。
 export async function GET(request: Request) {
   const guard = await requireRole("manager");
 
@@ -27,25 +29,34 @@ export async function GET(request: Request) {
 
   const supabase = createSupabaseAdminClient();
   const [ordersResult, shiftsResult, movementsResult, paymentMethodsResult] = await Promise.all([
-    supabase
-      .from("orders")
-      .select(
-        "id, order_no, created_at, payment_method, sales_amount, bundle_discount_amount, discount_amount, received_amount, status, void_reason, seller:profiles!orders_seller_id_fkey(display_name), seller2:profiles!orders_seller2_id_fkey(display_name)"
-      )
-      .eq("counter_id", counterId)
-      .order("created_at"),
-    supabase
-      .from("shifts")
-      .select("shift_date, shift_code, starts_at, ends_at, published, profiles(display_name)")
-      .eq("counter_id", counterId)
-      .order("shift_date"),
-    supabase
-      .from("inventory_movements")
-      .select(
-        "created_at, movement_type, quantity, counted_quantity, note, products(name), flavors(name), created_profile:profiles!inventory_movements_created_by_fkey(display_name)"
-      )
-      .eq("counter_id", counterId)
-      .order("created_at"),
+    fetchAllPages(() =>
+      supabase
+        .from("orders")
+        .select(
+          "id, order_no, created_at, payment_method, sales_amount, bundle_discount_amount, discount_amount, received_amount, status, void_reason, sellers:order_sellers(seller_id, position, profiles(display_name))"
+        )
+        .eq("counter_id", counterId)
+        .order("created_at")
+        .order("id")
+    ),
+    fetchAllPages(() =>
+      supabase
+        .from("shifts")
+        .select("shift_date, shift_code, starts_at, ends_at, published, profiles(display_name), shift_types(name)")
+        .eq("counter_id", counterId)
+        .order("shift_date")
+        .order("id")
+    ),
+    fetchAllPages(() =>
+      supabase
+        .from("inventory_movements")
+        .select(
+          "created_at, movement_type, quantity, counted_quantity, note, products(name), flavors(name), created_profile:profiles!inventory_movements_created_by_fkey(display_name)"
+        )
+        .eq("counter_id", counterId)
+        .order("created_at")
+        .order("id")
+    ),
     supabase.from("payment_methods").select("code, name")
   ]);
 
@@ -73,10 +84,17 @@ export async function GET(request: Request) {
     const orderNoById = new Map(
       (ordersResult.data ?? []).map((order) => [order.id as string, order.order_no as string])
     );
-    const { data: items, error: itemsError } = await supabase
-      .from("order_items")
-      .select("order_id, product_name, spec, unit_price, quantity, line_total")
-      .in("order_id", orderIds);
+    // 用關聯篩選而非 .in(訂單編號):訂單一多會讓網址過長而整個匯出失敗
+    const { data: items, error: itemsError } = await fetchAllPages(() =>
+      supabase
+        .from("order_items")
+        .select(
+          "id, order_id, product_name, spec, unit_price, quantity, line_total, orders!inner(counter_id)"
+        )
+        .eq("orders.counter_id", counterId)
+        .order("order_id")
+        .order("id")
+    );
 
     if (itemsError) {
       return NextResponse.json({ ok: false, error: itemsError.message }, { status: 500 });
@@ -98,8 +116,7 @@ export async function GET(request: Request) {
       orders: (ordersResult.data ?? []).map((order) => ({
         orderNo: order.order_no,
         createdAt: order.created_at,
-        sellerName: relationDisplayName(order.seller),
-        seller2Name: relationDisplayName(order.seller2),
+        sellerName: joinSellerNames(mapOrderSellers(order.sellers)),
         paymentMethod: order.payment_method,
         paymentLabel: resolvePaymentLabel(
           order.payment_method as string,
@@ -116,6 +133,7 @@ export async function GET(request: Request) {
       shifts: (shiftsResult.data ?? []).map((shift) => ({
         shiftDate: shift.shift_date,
         shiftCode: shift.shift_code,
+        shiftLabel: relationName(shift.shift_types),
         staffName: relationDisplayName(shift.profiles),
         startsAt: shift.starts_at,
         endsAt: shift.ends_at,

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { PublishShiftsInput } from "@/lib/backend/api-types";
 import { requireRole } from "@/lib/auth/guards";
 import { monthRange } from "@/lib/backend/query-helpers";
+import { fetchScheduleSettings } from "@/lib/backend/schedule-config";
 import { createSupabaseAdminClient, hasSupabaseAdminEnv } from "@/lib/db/server";
 import { detectShiftConflicts } from "@/lib/domain/pos-rules";
 
@@ -40,16 +41,27 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
   }
 
+  let maxConcurrentStaff: number;
+
+  try {
+    ({ maxConcurrentStaff } = await fetchScheduleSettings(supabase));
+  } catch (settingsError) {
+    return NextResponse.json(
+      { ok: false, error: (settingsError as Error).message },
+      { status: 500 }
+    );
+  }
+
   const conflicts = detectShiftConflicts(
     (shifts ?? []).map((shift) => ({
       id: shift.id as string,
       staffId: shift.staff_id as string,
       counterId: shift.counter_id as string,
       date: shift.shift_date as string,
-      shiftCode: shift.shift_code as string,
       startsAt: shift.starts_at as string,
       endsAt: shift.ends_at as string
-    }))
+    })),
+    maxConcurrentStaff
   );
 
   if (conflicts.length > 0) {

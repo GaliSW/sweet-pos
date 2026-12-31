@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import type { CreateOrderInput } from "@/lib/backend/api-types";
 import { requireRole } from "@/lib/auth/guards";
 import { computeOrderBundleDiscount } from "@/lib/backend/bundles";
+import { resolveOrderSellers } from "@/lib/backend/on-duty";
+import { joinSellerNames, mapOrderSellers } from "@/lib/backend/order-sellers";
 import {
   nextDay,
   relationDisplayName,
@@ -15,6 +17,16 @@ import { calculateOrderTotals, validateGiftBoxSelection } from "@/lib/domain/pos
 import { resolvePaymentLabel } from "@/lib/domain/payment-methods";
 
 const defaultCashierId = "00000000-0000-4000-8000-000000000001";
+
+function requestedSellerIds(input: {
+  sellerIds?: string[];
+  sellerId?: string;
+  seller2Id?: string | null;
+}): string[] {
+  const ids = input.sellerIds ?? [input.sellerId, input.seller2Id];
+
+  return Array.from(new Set(ids.filter((id): id is string => Boolean(id))));
+}
 
 export async function GET(request: Request) {
   // 店長看全部;一般員工只看得到自己經手(收銀或銷售)的訂單。
@@ -48,7 +60,7 @@ export async function GET(request: Request) {
   let query = supabase
     .from("orders")
     .select(
-      "id, order_no, created_at, counter_id, seller_id, seller2_id, cashier_id, discount_id, payment_method, sales_amount, bundle_discount_amount, discount_amount, manual_discount_amount, note, receivable_amount, received_amount, status, void_reason, counters(name), seller:profiles!orders_seller_id_fkey(display_name), seller2:profiles!orders_seller2_id_fkey(display_name), cashier:profiles!orders_cashier_id_fkey(display_name), voider:profiles!orders_voided_by_fkey(display_name), editor:profiles!orders_edited_by_fkey(display_name)"
+      "id, order_no, created_at, counter_id, cashier_id, discount_id, payment_method, sales_amount, bundle_discount_amount, discount_amount, manual_discount_amount, note, receivable_amount, received_amount, status, void_reason, counters(name), sellers:order_sellers(seller_id, position, profiles(display_name)), mine:order_sellers(seller_id), cashier:profiles!orders_cashier_id_fkey(display_name), voider:profiles!orders_voided_by_fkey(display_name), editor:profiles!orders_edited_by_fkey(display_name)"
     )
     .gte("created_at", taipeiDayStart(from))
     .lt("created_at", taipeiDayStart(nextDay(to)))
@@ -60,9 +72,10 @@ export async function GET(request: Request) {
   }
 
   if (isStaff && guard.profile) {
-    query = query.or(
-      `cashier_id.eq.${guard.profile.id},seller_id.eq.${guard.profile.id},seller2_id.eq.${guard.profile.id}`
-    );
+    // 篩選只作用在 mine,sellers 仍保留完整名單
+    query = query
+      .eq("mine.seller_id", guard.profile.id)
+      .or(`cashier_id.eq.${guard.profile.id},mine.not.is.null`);
   }
 
   const { data: orders, error } = await query;
@@ -146,41 +159,47 @@ export async function GET(request: Request) {
   return NextResponse.json({
     ok: true,
     data: {
-      orders: (orders ?? []).map((order) => ({
-        id: order.id,
-        orderNo: order.order_no,
-        createdAt: order.created_at,
-        counterId: order.counter_id,
-        counterName: relationName(order.counters),
-        sellerId: order.seller_id,
-        sellerName: relationDisplayName(order.seller),
-        seller2Id: order.seller2_id,
-        seller2Name: relationDisplayName(order.seller2),
-        cashierName: relationDisplayName(order.cashier),
-        discountId: order.discount_id,
-        paymentMethod: order.payment_method,
-        paymentLabel: resolvePaymentLabel(order.payment_method as string, paymentMethods ?? []),
-        salesAmount: Number(order.sales_amount),
-        bundleDiscountAmount: Number(order.bundle_discount_amount ?? 0),
-        discountAmount: Number(order.discount_amount),
-        manualDiscountAmount: Number(order.manual_discount_amount ?? 0),
-        note: order.note,
-        receivedAmount: Number(order.received_amount),
-        status: order.status,
-        voidReason: order.void_reason,
-        voidedByName: relationDisplayName(order.voider),
-        editedByName: relationDisplayName(order.editor),
-        hasPreorder: (preordersByOrder.get(order.id as string) ?? []).length > 0,
-        preorderItems: preordersByOrder.get(order.id as string) ?? [],
-        canVoid:
-          order.status === "completed" &&
-          (!guard.profile ||
-            guard.profile.role === "manager" ||
-            ([order.cashier_id, order.seller_id, order.seller2_id].includes(guard.profile.id) &&
-              taipeiDate(order.created_at as string) === today)),
-        canEdit: order.status === "completed" && (!guard.profile || guard.profile.role === "manager"),
-        items: itemsByOrder.get(order.id as string) ?? []
-      })),
+      orders: (orders ?? []).map((order) => {
+        const sellers = mapOrderSellers(order.sellers);
+
+        return {
+          id: order.id,
+          orderNo: order.order_no,
+          createdAt: order.created_at,
+          counterId: order.counter_id,
+          counterName: relationName(order.counters),
+          sellers,
+          sellerName: joinSellerNames(sellers),
+          cashierId: order.cashier_id,
+          cashierName: relationDisplayName(order.cashier),
+          discountId: order.discount_id,
+          paymentMethod: order.payment_method,
+          paymentLabel: resolvePaymentLabel(order.payment_method as string, paymentMethods ?? []),
+          salesAmount: Number(order.sales_amount),
+          bundleDiscountAmount: Number(order.bundle_discount_amount ?? 0),
+          discountAmount: Number(order.discount_amount),
+          manualDiscountAmount: Number(order.manual_discount_amount ?? 0),
+          note: order.note,
+          receivedAmount: Number(order.received_amount),
+          status: order.status,
+          voidReason: order.void_reason,
+          voidedByName: relationDisplayName(order.voider),
+          editedByName: relationDisplayName(order.editor),
+          hasPreorder: (preordersByOrder.get(order.id as string) ?? []).length > 0,
+          preorderItems: preordersByOrder.get(order.id as string) ?? [],
+          canVoid:
+            order.status === "completed" &&
+            (!guard.profile ||
+              guard.profile.role === "manager" ||
+              ([order.cashier_id, ...sellers.map((seller) => seller.id)].includes(
+                guard.profile.id
+              ) &&
+                taipeiDate(order.created_at as string) === today)),
+          canEdit:
+            order.status === "completed" && (!guard.profile || guard.profile.role === "manager"),
+          items: itemsByOrder.get(order.id as string) ?? []
+        };
+      }),
       source: "supabase"
     }
   });
@@ -195,6 +214,7 @@ export async function PATCH(request: Request) {
     orderId?: string;
     action?: "void" | "update";
     reason?: string;
+    sellerIds?: string[];
     sellerId?: string;
     seller2Id?: string | null;
     discountId?: string | null;
@@ -215,7 +235,9 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ ok: false, error: "需要店長權限" }, { status: 403 });
     }
 
-    if (!input.sellerId) {
+    const sellerIds = requestedSellerIds(input);
+
+    if (sellerIds.length === 0) {
       return NextResponse.json({ ok: false, error: "缺少銷售人員" }, { status: 400 });
     }
 
@@ -240,8 +262,8 @@ export async function PATCH(request: Request) {
 
     const { error } = await supabase.rpc("update_pos_order", {
       p_order_id: input.orderId,
-      p_seller_id: input.sellerId,
-      p_seller2_id: input.seller2Id ?? null,
+      p_seller_id: sellerIds[0],
+      p_seller_ids: sellerIds,
       p_discount_id: input.discountId ?? null,
       p_payment_method: input.paymentMethod ?? "cash",
       p_items: input.items,
@@ -276,7 +298,7 @@ export async function PATCH(request: Request) {
   const supabase = createSupabaseAdminClient();
   const { data: order, error: orderError } = await supabase
     .from("orders")
-    .select("id, order_no, cashier_id, seller_id, seller2_id, created_at, status")
+    .select("id, order_no, cashier_id, created_at, status, order_sellers(seller_id)")
     .eq("id", input.orderId)
     .single();
 
@@ -290,7 +312,12 @@ export async function PATCH(request: Request) {
 
   // 一般員工只能作廢「自己經手(銷售或收銀)、當日」的訂單;店長不受限。原單保留供稽核。
   if (guard.profile && guard.profile.role !== "manager") {
-    if (![order.cashier_id, order.seller_id, order.seller2_id].includes(guard.profile.id)) {
+    const handlerIds = [
+      order.cashier_id,
+      ...(order.order_sellers ?? []).map((seller: { seller_id: string }) => seller.seller_id)
+    ];
+
+    if (!handlerIds.includes(guard.profile.id)) {
       return NextResponse.json({ ok: false, error: "只能作廢自己經手的訂單" }, { status: 403 });
     }
 
@@ -354,19 +381,29 @@ export async function POST(request: Request) {
   const supabase = createSupabaseAdminClient();
   const isManager = !guard.profile || guard.profile.role === "manager";
   // 店長補單:可指定銷售人員與訂單時間(業績/抽成照指定內容入帳)
-  const isBackfill = isManager && Boolean(input.sellerId);
+  const backfillSellerIds = isManager ? requestedSellerIds(input) : [];
+  const isBackfill = backfillSellerIds.length > 0;
 
-  let sellerId: string;
-  let seller2Id: string | null;
+  if (isManager && input.sellerIds && !isBackfill) {
+    return NextResponse.json({ ok: false, error: "缺少銷售人員" }, { status: 400 });
+  }
 
-  if (isBackfill) {
-    sellerId = input.sellerId as string;
-    seller2Id = input.seller2Id ?? null;
-  } else {
-    // 銷售人員不由前端指定:業績一律歸登記這筆訂單的登入者,不再依班表共班均分。
-    // 收銀一律等於主銷售。
-    sellerId = guard.profile?.id ?? process.env.DEMO_CASHIER_ID ?? defaultCashierId;
-    seller2Id = null;
+  const registrar = {
+    id: guard.profile?.id ?? process.env.DEMO_CASHIER_ID ?? defaultCashierId,
+    name: guard.profile?.displayName ?? ""
+  };
+  let sellerIds = backfillSellerIds;
+  let sellerNames: string[] = [];
+
+  if (!isBackfill) {
+    // 銷售人員不由前端指定:依下單當下的已發布班表,由在班人員均分。
+    try {
+      const sellers = await resolveOrderSellers(supabase, input.counterId, registrar);
+      sellerIds = sellers.map((seller) => seller.id);
+      sellerNames = sellers.map((seller) => seller.name);
+    } catch (error) {
+      return NextResponse.json({ ok: false, error: (error as Error).message }, { status: 500 });
+    }
   }
 
   const bundleDiscount = await computeOrderBundleDiscount(
@@ -376,9 +413,10 @@ export async function POST(request: Request) {
 
   const { data, error } = await supabase.rpc("create_pos_order", {
     p_counter_id: input.counterId,
-    p_seller_id: sellerId,
-    p_seller2_id: seller2Id,
-    p_cashier_id: sellerId,
+    p_seller_id: sellerIds[0],
+    p_seller_ids: sellerIds,
+    // 收銀記實際登記者;補單沿用第一位銷售
+    p_cashier_id: isBackfill ? sellerIds[0] : registrar.id,
     p_discount_id: input.discountId ?? null,
     p_payment_method: input.paymentMethod,
     p_items: input.items,
@@ -396,6 +434,7 @@ export async function POST(request: Request) {
     ok: true,
     data: {
       orderId: data,
+      sellers: sellerNames,
       source: "supabase"
     }
   });

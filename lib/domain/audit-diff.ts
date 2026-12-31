@@ -18,6 +18,8 @@ const ENTITY_LABELS: Record<string, string> = {
   profiles: "員工",
   payment_methods: "付款方式",
   inventory_movement_types: "庫存異動類型",
+  shift_types: "班別",
+  schedule_settings: "排班設定",
   commission_tiers: "抽成"
 };
 
@@ -61,7 +63,13 @@ const FIELD_LABELS: Record<string, string> = {
   direction: "庫存方向",
   note_required: "必填備註",
   needs_review: "店長覆核",
-  is_system: "系統內建"
+  is_system: "系統內建",
+  // shift_types / schedule_settings
+  starts_at: "開始時間",
+  ends_at: "結束時間",
+  is_required: "必排",
+  splitEnabled: "共班均分",
+  maxConcurrentStaff: "同時段人數上限"
 };
 
 export function auditEntityLabel(entity: string): string {

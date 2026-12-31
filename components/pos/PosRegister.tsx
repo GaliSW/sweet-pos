@@ -65,6 +65,8 @@ function stockKeyFor(product: Product) {
 export function PosRegister() {
   const [category, setCategory] = useState<Category>("popular");
   const [cart, setCart] = useState<CartItem[]>([]);
+  // 數量輸入框被清空、尚未輸入新數字的品項;此時保留原數量,避免整列被移除
+  const [clearedQtyKey, setClearedQtyKey] = useState<string | null>(null);
   const [selectedDiscountId, setSelectedDiscountId] = useState("none");
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodOption[]>(defaultPaymentMethods);
@@ -83,6 +85,7 @@ export function PosRegister() {
   );
   const [counterId, setCounterId] = useState("");
   const [sellerName, setSellerName] = useState("");
+  const [onDuty, setOnDuty] = useState<{ names: string[]; splitEnabled: boolean } | null>(null);
   const [pendingGift, setPendingGift] = useState<Product | null>(null);
   const [selectedFlavors, setSelectedFlavors] = useState<string[]>([]);
   const [flavorNotice, setFlavorNotice] = useState("");
@@ -110,6 +113,7 @@ export function PosRegister() {
   useEffect(() => {
     if (counterId) {
       void loadStock(counterId);
+      void loadOnDuty(counterId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [counterId]);
@@ -122,6 +126,34 @@ export function PosRegister() {
     } catch {
       setSellerName("");
     }
+  }
+
+  // 僅供顯示;實際歸屬由後端在下單當下重新判定
+  async function loadOnDuty(targetCounterId: string) {
+    try {
+      const result = await fetch(`/api/shifts/on-duty?counterId=${targetCounterId}`).then(
+        (response) => response.json()
+      );
+
+      setOnDuty(
+        result.ok && result.data.source === "supabase"
+          ? {
+              names: result.data.sellers.map((seller: { name: string }) => seller.name),
+              splitEnabled: result.data.splitEnabled
+            }
+          : null
+      );
+    } catch {
+      setOnDuty(null);
+    }
+  }
+
+  function sellerLabel() {
+    if (!onDuty) return "結帳時依班表判定";
+    if (!onDuty.splitEnabled) return `${sellerName || "登入者"}（業績歸登記者）`;
+    if (onDuty.names.length === 0) return `目前無排班，將記在${sellerName || "登入者"}名下`;
+
+    return onDuty.names.join("、") + (onDuty.names.length > 1 ? "（共班，業績均分）" : "");
   }
 
   async function loadStock(targetCounterId: string) {
@@ -346,6 +378,7 @@ export function PosRegister() {
     giftFlavors: CartItem["giftFlavors"]
   ) {
     const key = `${product.id}:${includedItems.join("|")}`;
+    setClearedQtyKey(null);
     setCart((current) => {
       const existing = current.find((item) => item.key === key);
       if (existing) {
@@ -368,6 +401,8 @@ export function PosRegister() {
   }
 
   function setQuantityTo(key: string, nextQuantity: number) {
+    setClearedQtyKey(null);
+
     const item = cart.find((candidate) => candidate.key === key);
 
     if (!item) return;
@@ -544,13 +579,19 @@ export function PosRegister() {
         return;
       }
 
+      const sellerNames =
+        ((result.data.sellers ?? []) as string[]).filter(Boolean).join("、") ||
+        sellerName ||
+        "記在你名下";
+
       setNotice(
-        `訂單完成：${sellerName || "記在你名下"} /${resolvePaymentLabel(paymentMethod, paymentMethods)} / 應收 $${totals.receivableAmount}`
+        `訂單完成：${sellerNames} / ${resolvePaymentLabel(paymentMethod, paymentMethods)} / 應收 $${totals.receivableAmount}`
       );
       setCart([]);
       setManualDiscount("");
       setOrderNote("");
       void loadStock(counterId);
+      void loadOnDuty(counterId);
     } catch {
       setNotice("訂單建立失敗，請稍後再試");
     } finally {
@@ -643,8 +684,16 @@ export function PosRegister() {
                         aria-label={`${item.product.name} 數量`}
                         className="qty-input"
                         inputMode="numeric"
-                        value={item.quantity}
-                        onChange={(event) => setQuantityTo(item.key, Number(event.target.value))}
+                        value={clearedQtyKey === item.key ? "" : item.quantity}
+                        onBlur={() => setClearedQtyKey(null)}
+                        onChange={(event) => {
+                          if (event.target.value === "") {
+                            setClearedQtyKey(item.key);
+                            return;
+                          }
+
+                          setQuantityTo(item.key, Number(event.target.value));
+                        }}
                       />
                       <button
                         aria-label={`增加 ${item.product.name}`}
@@ -718,9 +767,9 @@ export function PosRegister() {
               </label>
             </div>
             <label className="field">
-              <span>銷售人員（業績歸登記者）</span>
+              <span>銷售人員（依班表自動判定）</span>
               <input
-                value={sellerName || "依登入者記錄"}
+                value={sellerLabel()}
                 disabled
                 readOnly
               />

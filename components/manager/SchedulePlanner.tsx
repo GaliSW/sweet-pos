@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import type { CSSProperties } from "react";
 import type { ShiftCode, UpsertShiftInput } from "@/lib/backend/api-types";
 import { counters as fallbackCounters, currentShiftStaff } from "@/lib/domain/sample-data";
 import { selectAvailableId } from "@/lib/domain/catalog-selection";
+import { defaultShiftTypes, type ShiftTypeOption } from "@/lib/domain/shift-rules";
+import { StaffPicker, type StaffRef } from "@/components/shared/StaffPicker";
 
 type ScheduleSlot = {
   date: string;
@@ -11,34 +14,15 @@ type ScheduleSlot = {
 };
 
 type ShiftAssignment = {
-  staffId: string | null;
-  staffName: string;
-  // 共班第二人(選填)
-  staff2Id: string | null;
-  staff2Name: string;
+  staff: StaffRef[];
   startsAt: string;
   endsAt: string;
   published: boolean;
 };
 
-type StaffOption = {
-  id: string;
-  name: string;
-};
-
 type CounterOption = {
   id: string;
   name: string;
-};
-
-const shiftLabels: Record<ShiftCode, string> = {
-  morning: "早班",
-  evening: "晚班"
-};
-
-const defaultShiftTimes: Record<ShiftCode, Pick<ShiftAssignment, "startsAt" | "endsAt">> = {
-  morning: { startsAt: "10:30", endsAt: "14:30" },
-  evening: { startsAt: "14:30", endsAt: "22:30" }
 };
 
 const defaultStaffOptions = currentShiftStaff.map((staff) => ({
@@ -50,29 +34,46 @@ export function SchedulePlanner() {
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [counterId, setCounterId] = useState(fallbackCounters[0]?.id ?? "");
   const [counters, setCounters] = useState<CounterOption[]>(fallbackCounters);
-  const [staffOptions, setStaffOptions] = useState<StaffOption[]>(defaultStaffOptions);
+  const [staffOptions, setStaffOptions] = useState<StaffRef[]>(defaultStaffOptions);
   const [selectedSlot, setSelectedSlot] = useState<ScheduleSlot>(() => ({
     date: `${new Date().toISOString().slice(0, 7)}-01`,
     shiftCode: "morning"
   }));
+  const [shiftTypes, setShiftTypes] = useState<ShiftTypeOption[]>(defaultShiftTypes);
   const [assignments, setAssignments] = useState<Record<string, ShiftAssignment>>({});
   const [status, setStatus] = useState("讀取班表中...");
   const [saving, setSaving] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
 
   const days = useMemo(() => daysInMonth(month), [month]);
+  // 已停用但本月有排班的班別仍要顯示,避免班次隱形
+  const visibleTypes = useMemo(() => {
+    const scheduledCodes = new Set(
+      Object.entries(assignments)
+        .filter(([, assignment]) => assignment.staff.length > 0)
+        .map(([key]) => key.slice(11))
+    );
+    return shiftTypes.filter((type) => type.isActive || scheduledCodes.has(type.code));
+  }, [assignments, shiftTypes]);
+  const selectedType = shiftTypes.find((type) => type.code === selectedSlot.shiftCode);
   const selectedAssignment =
     assignments[slotKey(selectedSlot.date, selectedSlot.shiftCode)] ??
-    createDefaultAssignment(selectedSlot.shiftCode);
+    createDefaultAssignment(selectedType);
   const missingCount = useMemo(
     () =>
-      days.flatMap((date) => ["morning", "evening"].map((shiftCode) => slotKey(date, shiftCode as ShiftCode)))
-        .filter((key) => !assignments[key]?.staffId).length,
-    [assignments, days]
+      days
+        .flatMap((date) =>
+          shiftTypes
+            .filter((type) => type.isActive && type.isRequired)
+            .map((type) => slotKey(date, type.code))
+        )
+        .filter((key) => !assignments[key]?.staff.length).length,
+    [assignments, days, shiftTypes]
   );
 
   useEffect(() => {
     void loadCatalog();
+    void loadShiftTypes();
   }, []);
 
   useEffect(() => {
@@ -138,6 +139,27 @@ export function SchedulePlanner() {
     setCounterId((current) => selectAvailableId(current, nextCounters));
   }
 
+  async function loadShiftTypes() {
+    const result = await fetch("/api/shift-types")
+      .then((response) => response.json())
+      .catch(() => null);
+
+    if (!result?.ok) {
+      setStatus(result?.error ?? "無法載入班別");
+      return;
+    }
+
+    const nextTypes = result.data.shiftTypes as ShiftTypeOption[];
+    setShiftTypes(nextTypes);
+    setSelectedSlot((current) => {
+      if (nextTypes.some((type) => type.code === current.shiftCode && type.isActive)) {
+        return current;
+      }
+      const firstActive = nextTypes.find((type) => type.isActive);
+      return firstActive ? { ...current, shiftCode: firstActive.code } : current;
+    });
+  }
+
   async function loadShifts() {
     setStatus("讀取班表中...");
     const response = await fetch(`/api/shifts?counterId=${counterId}&month=${month}`);
@@ -150,22 +172,19 @@ export function SchedulePlanner() {
 
     const nextAssignments: Record<string, ShiftAssignment> = {};
 
-    // 同一班段可能有兩列(共班):第一列當主班,第二列當副班
-    for (const shift of result.data.shifts ?? []) {
+    // 同一班段每人一列,合併成一個班段
+    for (const shift of result.data.source === "supabase" ? result.data.shifts ?? [] : []) {
       const key = slotKey(shift.shiftDate, shift.shiftCode);
+      const staff = { id: shift.staffId, name: shift.staffName };
       const existing = nextAssignments[key];
 
-      if (existing && existing.staffId && shift.staffId !== existing.staffId) {
-        existing.staff2Id = shift.staffId;
-        existing.staff2Name = shift.staffName;
+      if (existing) {
+        existing.staff.push(staff);
         continue;
       }
 
       nextAssignments[key] = {
-        staffId: shift.staffId,
-        staffName: shift.staffName,
-        staff2Id: null,
-        staff2Name: "",
+        staff: [staff],
         startsAt: shift.startsAt,
         endsAt: shift.endsAt,
         published: shift.published
@@ -174,28 +193,6 @@ export function SchedulePlanner() {
 
     setAssignments(nextAssignments);
     setStatus(result.data.source === "supabase" ? "已連線本地資料庫" : "Demo 模式");
-  }
-
-  function assignStaff(staffId: string) {
-    const staff = staffOptions.find((option) => option.id === staffId);
-    updateSelectedAssignment({
-      staffId: staffId || null,
-      staffName: staff?.name ?? "未排",
-      // 主班與副班相同時自動清掉副班
-      ...(staffId && staffId === selectedAssignment.staff2Id
-        ? { staff2Id: null, staff2Name: "" }
-        : {}),
-      // 清空主班時整班清空
-      ...(staffId ? {} : { staff2Id: null, staff2Name: "" })
-    });
-  }
-
-  function assignStaff2(staffId: string) {
-    const staff = staffOptions.find((option) => option.id === staffId);
-    updateSelectedAssignment({
-      staff2Id: staffId || null,
-      staff2Name: staff?.name ?? ""
-    });
   }
 
   function updateShiftTime(field: "startsAt" | "endsAt", value: string) {
@@ -210,7 +207,7 @@ export function SchedulePlanner() {
   function updateSelectedAssignment(partial: Partial<ShiftAssignment>) {
     setAssignments((current) => {
       const key = slotKey(selectedSlot.date, selectedSlot.shiftCode);
-      const currentAssignment = current[key] ?? createDefaultAssignment(selectedSlot.shiftCode);
+      const currentAssignment = current[key] ?? createDefaultAssignment(selectedType);
 
       return {
         ...current,
@@ -233,7 +230,7 @@ export function SchedulePlanner() {
 
     const payload: UpsertShiftInput = {
       counterId,
-      staffIds: [selectedAssignment.staffId, selectedAssignment.staff2Id].filter(Boolean),
+      staffIds: selectedAssignment.staff.map((staff) => staff.id),
       shiftDate: selectedSlot.date,
       shiftCode: selectedSlot.shiftCode,
       startsAt: selectedAssignment.startsAt,
@@ -255,9 +252,10 @@ export function SchedulePlanner() {
       return;
     }
 
-    setStatus(published ? "班次已儲存並發布" : "班次草稿已儲存");
     setEditorOpen(false);
+    // loadShifts 會更新狀態列,成功訊息要在載入後才設定
     await loadShifts();
+    setStatus(published ? "班次已儲存並發布" : "班次草稿已儲存");
   }
 
   async function applyPreviousMonth() {
@@ -278,12 +276,14 @@ export function SchedulePlanner() {
       return;
     }
 
+    await loadShifts();
     setStatus(
       result.data.source === "demo"
         ? "Demo 模式:未套用班表"
-        : `已套用 ${result.data.sourceMonth} 班表(${result.data.appliedCount} 班,草稿)`
+        : `已套用 ${result.data.sourceMonth} 班表(${result.data.appliedCount} 班,草稿)${
+            result.data.skippedCount > 0 ? `,略過已停用班別 ${result.data.skippedCount} 班` : ""
+          }`
     );
-    await loadShifts();
   }
 
   async function publishMonth() {
@@ -312,12 +312,12 @@ export function SchedulePlanner() {
       return;
     }
 
+    await loadShifts();
     setStatus(
       result.data.source === "demo"
         ? "Demo 模式:未發布班表"
         : `已發布 ${result.data.publishedCount} 個班次`
     );
-    await loadShifts();
   }
 
   return (
@@ -346,7 +346,10 @@ export function SchedulePlanner() {
         <span className="pill">{status}</span>
       </div>
 
-      <div className="calendar">
+      <div
+        className="calendar"
+        style={{ "--shift-count": Math.max(1, visibleTypes.length) } as CSSProperties}
+      >
         {days.map((date) => {
           const displayDay = Number(date.slice(8, 10));
 
@@ -355,25 +358,28 @@ export function SchedulePlanner() {
               <span className="day-number">
                 {Number(month.slice(5, 7))}/{displayDay} 週{weekdayOf(date)}
               </span>
-              {(["morning", "evening"] as ShiftCode[]).map((shiftCode) => {
-                const active = selectedSlot.date === date && selectedSlot.shiftCode === shiftCode;
+              {visibleTypes.map((type) => {
+                const active = selectedSlot.date === date && selectedSlot.shiftCode === type.code;
                 const assignment =
-                  assignments[slotKey(date, shiftCode)] ?? createDefaultAssignment(shiftCode);
+                  assignments[slotKey(date, type.code)] ?? createDefaultAssignment(type);
 
                 return (
                   <button
-                    className={`shift ${shiftCode} ${active ? "active" : ""}`}
-                    key={shiftCode}
-                    onClick={() => selectSlot(date, shiftCode)}
+                    className={`shift ${type.code} ${active ? "active" : ""}`}
+                    key={type.code}
+                    onClick={() => selectSlot(date, type.code)}
                     type="button"
                   >
                     <span>
-                      {shiftLabels[shiftCode]}
-                      {assignment.staffId ? (assignment.published ? " ✓已發布" : " ・草稿") : ""}
+                      {type.name}
+                      {assignment.staff.length > 0
+                        ? assignment.published
+                          ? " ✓已發布"
+                          : " ・草稿"
+                        : ""}
                     </span>
                     <strong>
-                      {assignment.staffName}
-                      {assignment.staff2Name ? `、${assignment.staff2Name}` : ""}
+                      {assignment.staff.map((staff) => staff.name).join("、") || "未排"}
                     </strong>
                     <small>
                       {assignment.startsAt}-{assignment.endsAt} / {calculateHours(assignment)}h
@@ -400,7 +406,7 @@ export function SchedulePlanner() {
             <h2>編輯班次</h2>
             <p>
               {selectedSlot.date} 週{weekdayOf(selectedSlot.date)}{" "}
-              {shiftLabels[selectedSlot.shiftCode]} / {calculateHours(selectedAssignment)} 小時
+              {selectedType?.name ?? ""} / {calculateHours(selectedAssignment)} 小時
             </p>
             <span className={selectedAssignment.published ? "status" : "status warn"}>
               {selectedAssignment.published ? "已發布" : "未發布"}
@@ -427,38 +433,12 @@ export function SchedulePlanner() {
           </button>
         </div>
 
-        <label className="field">
-          <span>指派員工（主班）</span>
-          <select
-            value={selectedAssignment.staffId ?? ""}
-            onChange={(event) => assignStaff(event.target.value)}
-          >
-            <option value="">未排</option>
-            {staffOptions.map((staff) => (
-              <option key={staff.id} value={staff.id}>
-                {staff.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="field">
-          <span>共班人員（選填，業績各半）</span>
-          <select
-            disabled={!selectedAssignment.staffId}
-            value={selectedAssignment.staff2Id ?? ""}
-            onChange={(event) => assignStaff2(event.target.value)}
-          >
-            <option value="">無</option>
-            {staffOptions
-              .filter((staff) => staff.id !== selectedAssignment.staffId)
-              .map((staff) => (
-                <option key={staff.id} value={staff.id}>
-                  {staff.name}
-                </option>
-              ))}
-          </select>
-        </label>
+        <StaffPicker
+          label="排班人員（可多人共班）"
+          onChange={(staff) => updateSelectedAssignment({ staff })}
+          options={staffOptions}
+          value={selectedAssignment.staff}
+        />
 
         <div className="field-row">
           <label className="field">
@@ -479,7 +459,7 @@ export function SchedulePlanner() {
           </label>
         </div>
         <div className="schedule-actions">
-          <button className="secondary-action" onClick={() => assignStaff("")} type="button">
+          <button className="secondary-action" onClick={() => updateSelectedAssignment({ staff: [] })} type="button">
             清空此班
           </button>
           <button
@@ -502,7 +482,7 @@ export function SchedulePlanner() {
 
         <div className="split-example">
           <strong>範例</strong>
-          <span>10:30-14:30 排 A 4 小時，14:30-22:30 排 B 8 小時。</span>
+          <span>早班 10:30-14:30 與中班 10:30-16:30 重疊的時段，業績由兩班人員均分。</span>
           <span>發布後仍可修改：儲存草稿會把該班轉回未發布，需再次發布員工才看得到。</span>
         </div>
 
@@ -526,14 +506,12 @@ function weekdayOf(date: string) {
   return "日一二三四五六"[new Date(year, month - 1, day).getDay()];
 }
 
-function createDefaultAssignment(shiftCode: ShiftCode): ShiftAssignment {
+function createDefaultAssignment(type?: ShiftTypeOption): ShiftAssignment {
   return {
-    staffId: null,
-    staffName: "未排",
-    staff2Id: null,
-    staff2Name: "",
+    staff: [],
     published: false,
-    ...defaultShiftTimes[shiftCode]
+    startsAt: type?.startsAt ?? "10:30",
+    endsAt: type?.endsAt ?? "14:30"
   };
 }
 

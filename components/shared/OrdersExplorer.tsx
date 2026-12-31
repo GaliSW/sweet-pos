@@ -5,6 +5,7 @@ import {
   defaultPaymentMethods,
   type PaymentMethodOption
 } from "@/lib/domain/payment-methods";
+import { StaffPicker, type StaffRef } from "@/components/shared/StaffPicker";
 
 type CounterOption = {
   id: string;
@@ -51,10 +52,8 @@ type OrderRow = {
   createdAt: string;
   counterId: string;
   counterName: string;
-  sellerId: string;
+  sellers: StaffRef[];
   sellerName: string;
-  seller2Id: string | null;
-  seller2Name: string;
   cashierName: string;
   discountId: string | null;
   paymentMethod: string;
@@ -79,8 +78,7 @@ type OrderRow = {
 type EditDraft = {
   orderId: string;
   orderNo: string;
-  sellerId: string;
-  seller2Id: string;
+  sellers: StaffRef[];
   discountId: string;
   paymentMethod: string;
   createdAt: string;
@@ -99,8 +97,7 @@ type EditDraft = {
 type BackfillDraft = {
   counterId: string;
   createdAt: string;
-  sellerId: string;
-  seller2Id: string;
+  sellers: StaffRef[];
   paymentMethod: string;
   discountId: string;
   manualDiscount: string;
@@ -126,6 +123,8 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   const [detailOrder, setDetailOrder] = useState<OrderRow | null>(null);
   const [editDraft, setEditDraft] = useState<EditDraft | null>(null);
   const [backfillDraft, setBackfillDraft] = useState<BackfillDraft | null>(null);
+  // 編輯/補單視窗中,數量輸入框被清空、尚未輸入新數字的列;此時保留原數量,避免整列被移除
+  const [clearedQtyIndex, setClearedQtyIndex] = useState<number | null>(null);
   const [status, setStatus] = useState("讀取訂單中...");
   const [working, setWorking] = useState(false);
 
@@ -149,8 +148,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
         order.orderNo,
         order.counterName,
         order.sellerName,
-        order.seller2Name,
-        order.seller2Name ? "共班" : "",
+        order.sellers.length > 1 ? "共班" : "",
         order.cashierName,
         order.paymentLabel,
         order.status === "voided" ? "已作廢" : "完成",
@@ -257,11 +255,11 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   }
 
   function startEdit(order: OrderRow) {
+    setClearedQtyIndex(null);
     setEditDraft({
       orderId: order.id,
       orderNo: order.orderNo,
-      sellerId: order.sellerId,
-      seller2Id: order.seller2Id ?? "",
+      sellers: order.sellers,
       discountId: order.discountId ?? "",
       paymentMethod: order.paymentMethod,
       createdAt: toDatetimeLocal(order.createdAt),
@@ -281,6 +279,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   }
 
   function updateDraftQuantity(index: number, quantity: number) {
+    setClearedQtyIndex(null);
     setEditDraft((current) => {
       if (!current) return current;
 
@@ -300,6 +299,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
 
     if (!product) return;
 
+    setClearedQtyIndex(null);
     setEditDraft((current) => {
       if (!current) return current;
 
@@ -334,6 +334,11 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
       return;
     }
 
+    if (editDraft.sellers.length === 0) {
+      setStatus("訂單至少需要一位銷售人員");
+      return;
+    }
+
     setWorking(true);
     const response = await fetch("/api/orders", {
       method: "PATCH",
@@ -341,8 +346,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
       body: JSON.stringify({
         orderId: editDraft.orderId,
         action: "update",
-        sellerId: editDraft.sellerId,
-        seller2Id: editDraft.seller2Id || null,
+        sellerIds: editDraft.sellers.map((staff) => staff.id),
         discountId: editDraft.discountId || null,
         paymentMethod: editDraft.paymentMethod,
         createdAt: editDraft.createdAt ? new Date(editDraft.createdAt).toISOString() : null,
@@ -369,11 +373,11 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   }
 
   function startBackfill() {
+    setClearedQtyIndex(null);
     setBackfillDraft({
       counterId: counterId !== "all" ? counterId : counters[0]?.id ?? "",
       createdAt: toDatetimeLocal(new Date().toISOString()),
-      sellerId: staffOptions[0]?.id ?? "",
-      seller2Id: "",
+      sellers: staffOptions.slice(0, 1),
       paymentMethod: "cash",
       discountId: "",
       manualDiscount: "",
@@ -387,6 +391,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
 
     if (!product) return;
 
+    setClearedQtyIndex(null);
     setBackfillDraft((current) => {
       if (!current) return current;
 
@@ -409,6 +414,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   }
 
   function updateBackfillQuantity(index: number, quantity: number) {
+    setClearedQtyIndex(null);
     setBackfillDraft((current) => {
       if (!current) return current;
 
@@ -426,7 +432,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   async function submitBackfill() {
     if (!backfillDraft) return;
 
-    if (!backfillDraft.counterId || !backfillDraft.sellerId) {
+    if (!backfillDraft.counterId || backfillDraft.sellers.length === 0) {
       setStatus("補單需要選擇櫃位與銷售人員");
       return;
     }
@@ -442,8 +448,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         counterId: backfillDraft.counterId,
-        sellerId: backfillDraft.sellerId,
-        seller2Id: backfillDraft.seller2Id || null,
+        sellerIds: backfillDraft.sellers.map((staff) => staff.id),
         createdAt: backfillDraft.createdAt
           ? new Date(backfillDraft.createdAt).toISOString()
           : null,
@@ -563,8 +568,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
                   </td>
                   <td>
                     {order.sellerName}
-                    {order.seller2Name ? `、${order.seller2Name}` : ""}
-                    {order.seller2Name ? <span className="status"> 共班</span> : null}
+                    {order.sellers.length > 1 ? <span className="status"> 共班</span> : null}
                   </td>
                   <td>{order.paymentLabel}</td>
                   <td>{formatCurrency(order.receivedAmount)}</td>
@@ -626,9 +630,8 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
                 <p>
                   {detailOrder.orderNo}｜{formatFullTime(detailOrder.createdAt)}｜
                   {detailOrder.counterName}｜銷售：{detailOrder.sellerName}
-                  {detailOrder.seller2Name
-                    ? `、${detailOrder.seller2Name}（共班，業績各半）`
-                    : ""}
+                  {detailOrder.sellers.length > 1 ? "（共班，業績均分）" : ""}｜收銀：
+                  {detailOrder.cashierName}
                 </p>
               </div>
               <span className={detailOrder.status === "voided" ? "status warn" : "status"}>
@@ -744,39 +747,12 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
 
             <div className="order-modal-body">
             <div className="field-row">
-              <label className="field">
-                <span>業績歸屬（主銷售）</span>
-                <select
-                  value={editDraft.sellerId}
-                  onChange={(event) =>
-                    setEditDraft({ ...editDraft, sellerId: event.target.value })
-                  }
-                >
-                  {staffOptions.map((staff) => (
-                    <option key={staff.id} value={staff.id}>
-                      {staff.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>第二銷售（共班，業績各半）</span>
-                <select
-                  value={editDraft.seller2Id}
-                  onChange={(event) =>
-                    setEditDraft({ ...editDraft, seller2Id: event.target.value })
-                  }
-                >
-                  <option value="">無</option>
-                  {staffOptions
-                    .filter((staff) => staff.id !== editDraft.sellerId)
-                    .map((staff) => (
-                      <option key={staff.id} value={staff.id}>
-                        {staff.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
+              <StaffPicker
+                label="銷售人員（多人時業績均分）"
+                onChange={(sellers) => setEditDraft({ ...editDraft, sellers })}
+                options={staffOptions}
+                value={editDraft.sellers}
+              />
               <label className="field">
                 <span>付款方式</span>
                 <select
@@ -878,10 +854,16 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
                           <input
                             className="qty-input"
                             inputMode="numeric"
-                            value={item.quantity}
-                            onChange={(event) =>
-                              updateDraftQuantity(index, Number(event.target.value))
-                            }
+                            value={clearedQtyIndex === index ? "" : item.quantity}
+                            onBlur={() => setClearedQtyIndex(null)}
+                            onChange={(event) => {
+                              if (event.target.value === "") {
+                                setClearedQtyIndex(index);
+                                return;
+                              }
+
+                              updateDraftQuantity(index, Number(event.target.value));
+                            }}
                           />
                           <button
                             className="icon-btn"
@@ -985,39 +967,12 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
               </label>
             </div>
             <div className="field-row">
-              <label className="field">
-                <span>銷售人員</span>
-                <select
-                  value={backfillDraft.sellerId}
-                  onChange={(event) =>
-                    setBackfillDraft({ ...backfillDraft, sellerId: event.target.value })
-                  }
-                >
-                  {staffOptions.map((staff) => (
-                    <option key={staff.id} value={staff.id}>
-                      {staff.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>第二銷售（共班，業績各半）</span>
-                <select
-                  value={backfillDraft.seller2Id}
-                  onChange={(event) =>
-                    setBackfillDraft({ ...backfillDraft, seller2Id: event.target.value })
-                  }
-                >
-                  <option value="">無</option>
-                  {staffOptions
-                    .filter((staff) => staff.id !== backfillDraft.sellerId)
-                    .map((staff) => (
-                      <option key={staff.id} value={staff.id}>
-                        {staff.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
+              <StaffPicker
+                label="銷售人員（多人時業績均分）"
+                onChange={(sellers) => setBackfillDraft({ ...backfillDraft, sellers })}
+                options={staffOptions}
+                value={backfillDraft.sellers}
+              />
             </div>
             <div className="field-row">
               <label className="field">
@@ -1102,10 +1057,16 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
                           <input
                             className="qty-input"
                             inputMode="numeric"
-                            value={item.quantity}
-                            onChange={(event) =>
-                              updateBackfillQuantity(index, Number(event.target.value))
-                            }
+                            value={clearedQtyIndex === index ? "" : item.quantity}
+                            onBlur={() => setClearedQtyIndex(null)}
+                            onChange={(event) => {
+                              if (event.target.value === "") {
+                                setClearedQtyIndex(index);
+                                return;
+                              }
+
+                              updateBackfillQuantity(index, Number(event.target.value));
+                            }}
                           />
                           <button
                             className="icon-btn"

@@ -1,53 +1,56 @@
 import type { createSupabaseAdminClient } from "@/lib/db/server";
+import type { OrderSeller } from "@/lib/backend/order-sellers";
 import { relationDisplayName, taipeiDate, timeToMinutes } from "@/lib/backend/query-helpers";
+import { fetchScheduleSettings } from "@/lib/backend/schedule-config";
+import { pickOnDuty } from "@/lib/domain/shift-rules";
 
-export type OnDutySeller = {
-  id: string;
-  displayName: string;
-};
+type Client = ReturnType<typeof createSupabaseAdminClient>;
 
 function taipeiTimeMinutes(at: Date) {
   const time = at.toLocaleTimeString("en-GB", { timeZone: "Asia/Taipei", hour12: false });
   return timeToMinutes(time);
 }
 
-function coversNow(startsAt: string, endsAt: string, nowMinutes: number) {
-  const start = timeToMinutes(startsAt);
-  const end = timeToMinutes(endsAt);
-
-  if (end >= start) return nowMinutes >= start && nowMinutes < end;
-
-  return nowMinutes >= start || nowMinutes < end;
-}
-
-// 依台北時間找出此刻在該櫃「已發布班表」的當班人員(最多 2 人,共班)。
+// 依台北時間找出此刻在該櫃「已發布班表」的所有在班人員,不分班別。
+// 查詢失敗必須 throw:回空陣列會讓業績被默默改歸登記者。
 export async function getOnDutySellers(
-  supabase: ReturnType<typeof createSupabaseAdminClient>,
+  supabase: Client,
   counterId: string,
   at: Date = new Date()
-): Promise<OnDutySeller[]> {
+): Promise<OrderSeller[]> {
   const { data, error } = await supabase
     .from("shifts")
     .select("staff_id, starts_at, ends_at, profiles(display_name)")
     .eq("counter_id", counterId)
     .eq("shift_date", taipeiDate(at.toISOString()))
-    .eq("published", true)
-    .order("starts_at");
+    .eq("published", true);
 
-  if (error || !data) return [];
+  if (error) throw new Error(`無法讀取班表:${error.message}`);
 
-  const nowMinutes = taipeiTimeMinutes(at);
-  const sellers: OnDutySeller[] = [];
+  const shifts = (data ?? []).map((shift) => ({
+    staffId: shift.staff_id as string,
+    name: relationDisplayName(shift.profiles),
+    startsAt: String(shift.starts_at),
+    endsAt: String(shift.ends_at)
+  }));
 
-  for (const shift of data) {
-    if (!coversNow(String(shift.starts_at), String(shift.ends_at), nowMinutes)) continue;
-    if (sellers.some((seller) => seller.id === shift.staff_id)) continue;
+  return pickOnDuty(shifts, taipeiTimeMinutes(at)).map((shift) => ({
+    id: shift.staffId,
+    name: shift.name
+  }));
+}
 
-    sellers.push({
-      id: shift.staff_id as string,
-      displayName: relationDisplayName(shift.profiles)
-    });
-  }
+// 訂單歸屬:在班人員均分;無人在班或均分關閉時歸登記者。
+export async function resolveOrderSellers(
+  supabase: Client,
+  counterId: string,
+  registrar: OrderSeller
+): Promise<OrderSeller[]> {
+  const settings = await fetchScheduleSettings(supabase);
 
-  return sellers.slice(0, 2);
+  if (!settings.splitEnabled) return [registrar];
+
+  const onDuty = await getOnDutySellers(supabase, counterId);
+
+  return onDuty.length > 0 ? onDuty : [registrar];
 }

@@ -1,3 +1,5 @@
+import { pickOnDuty } from "@/lib/domain/shift-rules";
+
 export type Discount =
   | {
       type: "percentage";
@@ -339,45 +341,46 @@ export type ShiftInput = {
   staffId: string;
   counterId: string;
   date: string;
-  shiftCode?: string;
   startsAt: string;
   endsAt: string;
 };
 
-export type ShiftConflict =
-  | {
-      type: "staff_overlap";
-      shiftIds: [string, string];
-      message: string;
-    }
-  | {
-      type: "duplicate_counter_shift";
-      shiftIds: [string, string];
-      message: string;
-    };
+export type ShiftConflict = {
+  type: "staff_overlap" | "counter_over_capacity";
+  shiftIds: string[];
+  message: string;
+};
 
-export function detectShiftConflicts(shifts: ShiftInput[]): ShiftConflict[] {
+export function detectShiftConflicts(
+  shifts: ShiftInput[],
+  maxConcurrentStaff: number
+): ShiftConflict[] {
   const conflicts: ShiftConflict[] = [];
-
-  // 共班允許同櫃同班段 2 人;超過 2 人才視為排班衝突。
-  const slotShifts = new Map<string, ShiftInput[]>();
+  const counterDays = new Map<string, ShiftInput[]>();
 
   for (const shift of shifts) {
-    if (shift.shiftCode == null) continue;
-
-    const key = `${shift.counterId}|${shift.date}|${shift.shiftCode}`;
-    const list = slotShifts.get(key) ?? [];
+    const key = `${shift.counterId}|${shift.date}`;
+    const list = counterDays.get(key) ?? [];
     list.push(shift);
-    slotShifts.set(key, list);
+    counterDays.set(key, list);
   }
 
-  for (const list of slotShifts.values()) {
-    if (list.length > 2) {
-      conflicts.push({
-        type: "duplicate_counter_shift",
-        shiftIds: [list[0].id, list[2].id],
-        message: `同一櫃位在 ${list[0].date} 的 ${list[0].shiftCode} 班別排超過 2 人`
-      });
+  // 在班人數只會在有人上班的時刻增加,檢查每個開始時間就足夠。
+  for (const list of counterDays.values()) {
+    const starts = new Map(
+      list.map((shift) => [timeToMinutes(shift.startsAt), shift.startsAt.slice(0, 5)])
+    );
+
+    for (const [minute, label] of [...starts].sort(([left], [right]) => left - right)) {
+      const onDuty = pickOnDuty(list, minute);
+
+      if (onDuty.length > maxConcurrentStaff) {
+        conflicts.push({
+          type: "counter_over_capacity",
+          shiftIds: onDuty.map((shift) => shift.id),
+          message: `同一櫃位在 ${list[0].date} ${label} 有 ${onDuty.length} 人在班,超過上限 ${maxConcurrentStaff} 人`
+        });
+      }
     }
   }
 

@@ -33,6 +33,8 @@ const ENTITY_OPTIONS = [
   "profiles",
   "payment_methods",
   "inventory_movement_types",
+  "shift_types",
+  "schedule_settings",
   "commission_tiers"
 ];
 

@@ -3,6 +3,7 @@ import {
   apiClient,
   ensureServer,
   loginCookie,
+  suspendTodayShifts,
   taipeiToday,
   MANAGER_EMAIL,
   PASSWORD,
@@ -27,6 +28,9 @@ let fortuneOrderId = "";
 let e2eBoxProductId = "";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+let originalSettings: any;
+let restoreShifts: (() => Promise<void>) | undefined;
 
 async function fetchOrders(params = ""): Promise<any[]> {
   const result = await manager.get(
@@ -67,6 +71,11 @@ beforeAll(async () => {
     }
   }
 
+  originalSettings = ((await manager.get("/api/schedule-settings")).data as any).settings;
+  await manager.patch("/api/schedule-settings", { splitEnabled: true, maxConcurrentStaff: 3 });
+
+  restoreShifts = await suspendTodayShifts(manager);
+
   // 建測試櫃位
   const created = await manager.post("/api/counters", {
     name: `${COUNTER_PREFIX}-${Date.now()}`,
@@ -91,9 +100,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  if (originalSettings) await manager.patch("/api/schedule-settings", originalSettings);
   if (bundleId) await manager.del("/api/bundles", { id: bundleId });
   // 先刪櫃位(連同訂單/庫存紀錄),測試商品才能真刪而非停用
   if (counterId) await manager.del("/api/counters", { id: counterId, force: true });
+  // 測試櫃刪除後才還原,避免與測試班次重疊
+  await restoreShifts?.();
   if (e2eBoxProductId) await manager.del("/api/products", { id: e2eBoxProductId });
 });
 
@@ -117,8 +129,8 @@ describe("目錄與當班判定", () => {
   });
 });
 
-describe("下單:登記者歸屬 / 轉帳 / 組合價 / 手動扣款", () => {
-  it("員工下單業績歸登記者(即使共班也不均分),收銀=主銷售,轉帳可用", async () => {
+describe("下單:共班均分 / 轉帳 / 組合價 / 手動扣款", () => {
+  it("員工下單由當班兩人均分,收銀=登記者,轉帳可用", async () => {
     const created = await staff.post("/api/orders", {
       counterId,
       discountId: null,
@@ -130,9 +142,8 @@ describe("下單:登記者歸屬 / 轉帳 / 組合價 / 手動扣款", () => {
 
     const [order] = await fetchOrders();
     sharedOrderId = order.id;
-    expect(order.sellerName).toBe("林小芸");
-    expect(order.seller2Name).toBe("");
-    expect(order.cashierName).toBe(order.sellerName);
+    expect(order.sellers.map((seller: any) => seller.name).sort()).toEqual(["林小芸", "陳柏宇"].sort());
+    expect(order.cashierName).toBe("林小芸");
     expect(order.paymentLabel).toBe("轉帳");
     expect(order.receivedAmount).toBe(320);
   });
@@ -214,13 +225,12 @@ describe("店長補單與防偽造", () => {
     const backfill = orders.find((order: any) => order.note === "店長補單");
     expect(backfill).toBeTruthy();
     expect(backfill.sellerName).toBe("黃品安");
-    expect(backfill.seller2Name).toBe("");
     expect(
       new Date(backfill.createdAt).toLocaleDateString("en-CA", { timeZone: "Asia/Taipei" })
     ).toBe(yesterdayTaipei);
   });
 
-  it("員工帶 sellerId 與過去日期會被忽略,歸登記者", async () => {
+  it("員工帶 sellerId 與過去日期會被忽略,照班表歸屬", async () => {
     const created = await staff.post("/api/orders", {
       counterId,
       sellerId: SEED.staffC,
@@ -235,8 +245,7 @@ describe("店長補單與防偽造", () => {
 
     const orders = await fetchOrders();
     const spoof = orders.find((order: any) => order.note === "spoof");
-    expect(spoof.sellerName).not.toBe("黃品安");
-    expect(spoof.sellerName).toBe("林小芸");
+    expect(spoof.sellers.map((seller: any) => seller.name).sort()).toEqual(["林小芸", "陳柏宇"].sort());
     expect(
       new Date(spoof.createdAt).toLocaleDateString("en-CA", { timeZone: "Asia/Taipei" })
     ).toBe(taipeiToday());
@@ -470,7 +479,7 @@ describe("庫存異動類型自訂", () => {
 });
 
 describe("報表與作廢", () => {
-  it("報表(限定測試櫃):業績歸登記者、折讓含組合與手動扣款", async () => {
+  it("報表(限定測試櫃):業績均分、折讓含組合與手動扣款", async () => {
     const result = await manager.get(
       `/api/reports?from=2000-01-01&to=${taipeiToday()}&counterId=${counterId}`
     );
@@ -483,13 +492,13 @@ describe("報表與作廢", () => {
     expect(data.summary.receivedAmount).toBe(3060);
     expect(data.summary.discountAmount).toBe(560); // 組合 220+60 + 手動 280
 
-    // 今天員工登記的訂單全歸林小芸;同班的陳柏宇不分業績
+    // 今天的訂單都由林小芸與陳柏宇均分
     const today = taipeiToday();
     const todayRows = data.daily.filter((row: any) => row.date === today);
     const staffARow = todayRows.find((row: any) => row.sellerName === "林小芸");
     const staffBRow = todayRows.find((row: any) => row.sellerName === "陳柏宇");
     expect(staffARow.receivedAmount).toBeGreaterThan(0);
-    expect(staffBRow).toBeUndefined();
+    expect(staffARow.receivedAmount).toBe(staffBRow.receivedAmount);
     expect(staffARow.commissionMode).toBeDefined();
 
     // 補單歸黃品安

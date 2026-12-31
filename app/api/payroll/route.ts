@@ -2,14 +2,17 @@ import { NextResponse } from "next/server";
 import type { PayrollRow } from "@/lib/backend/api-types";
 import {
   monthRange,
+  roundCurrency,
   shiftDurationHours,
   taipeiDate,
   taipeiDayStart
 } from "@/lib/backend/query-helpers";
 import { requireRole } from "@/lib/auth/guards";
 import { fetchCommissionTierSets, resolveTiers } from "@/lib/backend/commission";
+import { fetchAllPages } from "@/lib/backend/fetch-all-pages";
 import { createSupabaseAdminClient, hasSupabaseAdminEnv } from "@/lib/db/server";
 import { calculateBasePay, calculateCommissionByTiers } from "@/lib/domain/pos-rules";
+import { splitAmount } from "@/lib/domain/shift-rules";
 
 export async function GET(request: Request) {
   const guard = await requireRole("manager");
@@ -38,27 +41,34 @@ export async function GET(request: Request) {
   const supabase = createSupabaseAdminClient();
   const [startDate, endDate] = monthRange(month);
 
-  let shiftsQuery = supabase
-    .from("shifts")
-    .select("staff_id, counter_id, starts_at, ends_at")
-    .gte("shift_date", startDate)
-    .lt("shift_date", endDate);
+  // 單月訂單或班次可能超過 PostgREST 單次上限,必須分頁讀完,否則薪資會靜默少算。
+  const buildShiftsQuery = () => {
+    const query = supabase
+      .from("shifts")
+      .select("staff_id, counter_id, starts_at, ends_at")
+      .gte("shift_date", startDate)
+      .lt("shift_date", endDate)
+      .order("id");
 
-  let ordersQuery = supabase
-    .from("orders")
-    .select("seller_id, seller2_id, counter_id, received_amount, created_at")
-    .eq("status", "completed")
-    .gte("created_at", taipeiDayStart(startDate))
-    .lt("created_at", taipeiDayStart(endDate));
+    return counterId ? query.eq("counter_id", counterId) : query;
+  };
 
-  if (counterId) {
-    shiftsQuery = shiftsQuery.eq("counter_id", counterId);
-    ordersQuery = ordersQuery.eq("counter_id", counterId);
-  }
+  const buildOrdersQuery = () => {
+    const query = supabase
+      .from("orders")
+      .select("counter_id, received_amount, created_at, order_sellers(seller_id, position)")
+      .eq("status", "completed")
+      .gte("created_at", taipeiDayStart(startDate))
+      .lt("created_at", taipeiDayStart(endDate))
+      .order("created_at")
+      .order("id");
+
+    return counterId ? query.eq("counter_id", counterId) : query;
+  };
 
   const [shiftsResult, ordersResult, profilesResult, tierSets] = await Promise.all([
-    shiftsQuery,
-    ordersQuery,
+    fetchAllPages(buildShiftsQuery),
+    fetchAllPages(buildOrdersQuery),
     supabase
       .from("profiles")
       .select("id, display_name, salary_type, hourly_wage, monthly_salary, commission_mode, is_active")
@@ -129,15 +139,23 @@ export async function GET(request: Request) {
   const sellerMonthReceived = new Map<string, number>();
 
   for (const order of ordersResult.data ?? []) {
-    // 共班訂單掛兩位銷售,實收金額均分計入各自的日業績
-    const sellerIds = [order.seller_id, order.seller2_id].filter(Boolean) as string[];
-    const share = Number(order.received_amount) / sellerIds.length;
+    // 共班訂單由所有銷售人員均分,與報表使用同一個函式
+    const sellerIds = [...(order.order_sellers ?? [])]
+      .sort((left, right) => left.position - right.position)
+      .map((seller) => seller.seller_id as string);
+    const shares = splitAmount(Number(order.received_amount), sellerIds.length);
     const date = taipeiDate(order.created_at);
 
-    for (const sellerId of sellerIds) {
+    for (const [index, sellerId] of sellerIds.entries()) {
       const key = `${date}|${sellerId}`;
-      sellerDayReceived.set(key, (sellerDayReceived.get(key) ?? 0) + share);
-      sellerMonthReceived.set(sellerId, (sellerMonthReceived.get(sellerId) ?? 0) + share);
+      sellerDayReceived.set(
+        key,
+        roundCurrency((sellerDayReceived.get(key) ?? 0) + shares[index])
+      );
+      sellerMonthReceived.set(
+        sellerId,
+        roundCurrency((sellerMonthReceived.get(sellerId) ?? 0) + shares[index])
+      );
     }
   }
 

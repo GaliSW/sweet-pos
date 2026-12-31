@@ -10,6 +10,7 @@ export const managerNavLinks = [
   { href: "/manager/reports", label: "報表" },
   { href: "/manager/orders", label: "訂單" },
   { href: "/manager/schedule", label: "排班" },
+  { href: "/manager/shift-types", label: "班別" },
   { href: "/manager/payroll", label: "薪資" },
   { href: "/manager/inventory", label: "庫存" },
   { href: "/manager/movement-types", label: "異動" },

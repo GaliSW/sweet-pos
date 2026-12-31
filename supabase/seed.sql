@@ -96,8 +96,7 @@ on conflict (counter_id, month) do update set
 insert into public.shifts (counter_id, staff_id, shift_date, shift_code, starts_at, ends_at, published) values
   ('00000000-0000-4000-8000-000000000401', '00000000-0000-4000-8000-000000000001', current_date, 'morning', time '10:00', time '16:00', true),
   ('00000000-0000-4000-8000-000000000401', '00000000-0000-4000-8000-000000000002', current_date, 'evening', time '16:00', time '22:00', true)
-on conflict (counter_id, shift_date, shift_code) do update set
-  staff_id = excluded.staff_id,
+on conflict (counter_id, shift_date, shift_code, staff_id) do update set
   starts_at = excluded.starts_at,
   ends_at = excluded.ends_at,
   published = excluded.published;

@@ -13,7 +13,9 @@ export type CreateOrderItemInput = {
 
 export type CreateOrderInput = {
   counterId: string;
-  // 銷售人員由後端依當下班表帶入;店長補單時可指定(見 backfill)
+  // 銷售人員由後端依當下班表判定;店長補單時可指定
+  sellerIds?: string[];
+  // 舊格式相容:部署當下還開著的舊頁面仍會送這兩個欄位
   sellerId?: string;
   seller2Id?: string | null;
   cashierId?: string;
@@ -89,11 +91,12 @@ export type UpdateInventoryMovementInput = {
   note?: string;
 };
 
-export type ShiftCode = "morning" | "evening";
+// 班別由 shift_types 表設定,值為該表的 code。
+export type ShiftCode = string;
 
 export type UpsertShiftInput = {
   counterId: string;
-  // 共班:同班段可排最多 2 人(空陣列 = 清空該班段);staffId 為舊格式相容
+  // 共班:同班段可排多人(空陣列 = 清空該班段);staffId 為舊格式相容
   staffIds?: (string | null)[];
   staffId?: string | null;
   shiftDate: string;
@@ -234,6 +237,16 @@ export type UpsertCounterInput = {
 export type UpsertPaymentMethodInput = {
   code?: string;
   name: string;
+  isActive?: boolean;
+  sortOrder?: number;
+};
+
+export type UpsertShiftTypeInput = {
+  code?: string;
+  name: string;
+  startsAt: string;
+  endsAt: string;
+  isRequired?: boolean;
   isActive?: boolean;
   sortOrder?: number;
 };

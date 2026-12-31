@@ -328,7 +328,7 @@ describe("detectShiftConflicts", () => {
         startsAt: "15:30",
         endsAt: "22:00"
       }
-    ]);
+    ], 3);
 
     expect(conflicts).toEqual([
       {
@@ -339,49 +339,48 @@ describe("detectShiftConflicts", () => {
     ]);
   });
 
-  it("allows two staff on the same slot (shared shift) but flags a third", () => {
-    const sharedShift = [
-      {
-        id: "shift-1",
-        staffId: "staff-1",
-        counterId: "counter-a",
-        date: "2026-07-05",
-        shiftCode: "morning",
-        startsAt: "10:00",
-        endsAt: "16:00"
-      },
-      {
-        id: "shift-2",
-        staffId: "staff-2",
-        counterId: "counter-a",
-        date: "2026-07-05",
-        shiftCode: "morning",
-        startsAt: "10:00",
-        endsAt: "16:00"
-      }
-    ];
+  describe("同時段人數上限", () => {
+    const shift = (id: string, startsAt: string, endsAt: string, counterId = "counter-a") => ({
+      id: `shift-${id}`,
+      staffId: `staff-${id}`,
+      counterId,
+      date: "2026-07-05",
+      startsAt,
+      endsAt
+    });
 
-    expect(detectShiftConflicts(sharedShift)).toEqual([]);
+    it("剛好等於上限時允許", () => {
+      const shifts = [
+        shift("1", "10:30", "14:30"),
+        shift("2", "10:30", "16:30"),
+        shift("3", "10:30", "14:30")
+      ];
+      expect(detectShiftConflicts(shifts, 3)).toEqual([]);
+    });
 
-    const withThird = [
-      ...sharedShift,
-      {
-        id: "shift-3",
-        staffId: "staff-3",
-        counterId: "counter-a",
-        date: "2026-07-05",
-        shiftCode: "morning",
-        startsAt: "10:00",
-        endsAt: "16:00"
-      }
-    ];
+    it("跨班別合計超過上限時回報", () => {
+      const shifts = [
+        shift("1", "10:30", "16:30"),
+        shift("2", "14:30", "22:30"),
+        shift("3", "14:30", "22:30")
+      ];
+      expect(detectShiftConflicts(shifts, 3)).toEqual([]);
+      expect(detectShiftConflicts(shifts, 2)).toEqual([
+        {
+          type: "counter_over_capacity",
+          shiftIds: ["shift-1", "shift-2", "shift-3"],
+          message: "同一櫃位在 2026-07-05 14:30 有 3 人在班,超過上限 2 人"
+        }
+      ]);
+    });
 
-    expect(detectShiftConflicts(withThird)).toEqual([
-      {
-        type: "duplicate_counter_shift",
-        shiftIds: ["shift-1", "shift-3"],
-        message: "同一櫃位在 2026-07-05 的 morning 班別排超過 2 人"
-      }
-    ]);
+    it("交班相接與不同櫃位不合併計算", () => {
+      const shifts = [
+        shift("1", "10:30", "14:30"),
+        shift("2", "14:30", "22:30"),
+        shift("3", "10:30", "22:30", "counter-b")
+      ];
+      expect(detectShiftConflicts(shifts, 1)).toEqual([]);
+    });
   });
 });
