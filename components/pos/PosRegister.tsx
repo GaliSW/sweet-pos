@@ -65,6 +65,8 @@ function stockKeyFor(product: Product) {
 export function PosRegister() {
   const [category, setCategory] = useState<Category>("popular");
   const [cart, setCart] = useState<CartItem[]>([]);
+  // 數量輸入框被清空、尚未輸入新數字的品項;此時保留原數量,避免整列被移除
+  const [clearedQtyKey, setClearedQtyKey] = useState<string | null>(null);
   const [selectedDiscountId, setSelectedDiscountId] = useState("none");
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodOption[]>(defaultPaymentMethods);
@@ -376,6 +378,7 @@ export function PosRegister() {
     giftFlavors: CartItem["giftFlavors"]
   ) {
     const key = `${product.id}:${includedItems.join("|")}`;
+    setClearedQtyKey(null);
     setCart((current) => {
       const existing = current.find((item) => item.key === key);
       if (existing) {
@@ -398,6 +401,8 @@ export function PosRegister() {
   }
 
   function setQuantityTo(key: string, nextQuantity: number) {
+    setClearedQtyKey(null);
+
     const item = cart.find((candidate) => candidate.key === key);
 
     if (!item) return;
@@ -679,8 +684,16 @@ export function PosRegister() {
                         aria-label={`${item.product.name} 數量`}
                         className="qty-input"
                         inputMode="numeric"
-                        value={item.quantity}
-                        onChange={(event) => setQuantityTo(item.key, Number(event.target.value))}
+                        value={clearedQtyKey === item.key ? "" : item.quantity}
+                        onBlur={() => setClearedQtyKey(null)}
+                        onChange={(event) => {
+                          if (event.target.value === "") {
+                            setClearedQtyKey(item.key);
+                            return;
+                          }
+
+                          setQuantityTo(item.key, Number(event.target.value));
+                        }}
                       />
                       <button
                         aria-label={`增加 ${item.product.name}`}

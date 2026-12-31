@@ -123,6 +123,8 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   const [detailOrder, setDetailOrder] = useState<OrderRow | null>(null);
   const [editDraft, setEditDraft] = useState<EditDraft | null>(null);
   const [backfillDraft, setBackfillDraft] = useState<BackfillDraft | null>(null);
+  // 編輯/補單視窗中,數量輸入框被清空、尚未輸入新數字的列;此時保留原數量,避免整列被移除
+  const [clearedQtyIndex, setClearedQtyIndex] = useState<number | null>(null);
   const [status, setStatus] = useState("讀取訂單中...");
   const [working, setWorking] = useState(false);
 
@@ -253,6 +255,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   }
 
   function startEdit(order: OrderRow) {
+    setClearedQtyIndex(null);
     setEditDraft({
       orderId: order.id,
       orderNo: order.orderNo,
@@ -276,6 +279,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   }
 
   function updateDraftQuantity(index: number, quantity: number) {
+    setClearedQtyIndex(null);
     setEditDraft((current) => {
       if (!current) return current;
 
@@ -295,6 +299,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
 
     if (!product) return;
 
+    setClearedQtyIndex(null);
     setEditDraft((current) => {
       if (!current) return current;
 
@@ -368,6 +373,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   }
 
   function startBackfill() {
+    setClearedQtyIndex(null);
     setBackfillDraft({
       counterId: counterId !== "all" ? counterId : counters[0]?.id ?? "",
       createdAt: toDatetimeLocal(new Date().toISOString()),
@@ -385,6 +391,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
 
     if (!product) return;
 
+    setClearedQtyIndex(null);
     setBackfillDraft((current) => {
       if (!current) return current;
 
@@ -407,6 +414,7 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
   }
 
   function updateBackfillQuantity(index: number, quantity: number) {
+    setClearedQtyIndex(null);
     setBackfillDraft((current) => {
       if (!current) return current;
 
@@ -846,10 +854,16 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
                           <input
                             className="qty-input"
                             inputMode="numeric"
-                            value={item.quantity}
-                            onChange={(event) =>
-                              updateDraftQuantity(index, Number(event.target.value))
-                            }
+                            value={clearedQtyIndex === index ? "" : item.quantity}
+                            onBlur={() => setClearedQtyIndex(null)}
+                            onChange={(event) => {
+                              if (event.target.value === "") {
+                                setClearedQtyIndex(index);
+                                return;
+                              }
+
+                              updateDraftQuantity(index, Number(event.target.value));
+                            }}
                           />
                           <button
                             className="icon-btn"
@@ -1043,10 +1057,16 @@ export function OrdersExplorer({ variant }: { variant: "manager" | "staff" }) {
                           <input
                             className="qty-input"
                             inputMode="numeric"
-                            value={item.quantity}
-                            onChange={(event) =>
-                              updateBackfillQuantity(index, Number(event.target.value))
-                            }
+                            value={clearedQtyIndex === index ? "" : item.quantity}
+                            onBlur={() => setClearedQtyIndex(null)}
+                            onChange={(event) => {
+                              if (event.target.value === "") {
+                                setClearedQtyIndex(index);
+                                return;
+                              }
+
+                              updateBackfillQuantity(index, Number(event.target.value));
+                            }}
                           />
                           <button
                             className="icon-btn"
