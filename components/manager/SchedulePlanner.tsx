@@ -252,9 +252,10 @@ export function SchedulePlanner() {
       return;
     }
 
-    setStatus(published ? "班次已儲存並發布" : "班次草稿已儲存");
     setEditorOpen(false);
+    // loadShifts 會更新狀態列,成功訊息要在載入後才設定
     await loadShifts();
+    setStatus(published ? "班次已儲存並發布" : "班次草稿已儲存");
   }
 
   async function applyPreviousMonth() {
@@ -275,6 +276,7 @@ export function SchedulePlanner() {
       return;
     }
 
+    await loadShifts();
     setStatus(
       result.data.source === "demo"
         ? "Demo 模式:未套用班表"
@@ -282,7 +284,6 @@ export function SchedulePlanner() {
             result.data.skippedCount > 0 ? `,略過已停用班別 ${result.data.skippedCount} 班` : ""
           }`
     );
-    await loadShifts();
   }
 
   async function publishMonth() {
@@ -311,12 +312,12 @@ export function SchedulePlanner() {
       return;
     }
 
+    await loadShifts();
     setStatus(
       result.data.source === "demo"
         ? "Demo 模式:未發布班表"
         : `已發布 ${result.data.publishedCount} 個班次`
     );
-    await loadShifts();
   }
 
   return (
