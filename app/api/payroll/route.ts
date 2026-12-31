@@ -9,6 +9,7 @@ import {
 } from "@/lib/backend/query-helpers";
 import { requireRole } from "@/lib/auth/guards";
 import { fetchCommissionTierSets, resolveTiers } from "@/lib/backend/commission";
+import { fetchAllPages } from "@/lib/backend/fetch-all-pages";
 import { createSupabaseAdminClient, hasSupabaseAdminEnv } from "@/lib/db/server";
 import { calculateBasePay, calculateCommissionByTiers } from "@/lib/domain/pos-rules";
 import { splitAmount } from "@/lib/domain/shift-rules";
@@ -40,27 +41,34 @@ export async function GET(request: Request) {
   const supabase = createSupabaseAdminClient();
   const [startDate, endDate] = monthRange(month);
 
-  let shiftsQuery = supabase
-    .from("shifts")
-    .select("staff_id, counter_id, starts_at, ends_at")
-    .gte("shift_date", startDate)
-    .lt("shift_date", endDate);
+  // 單月訂單或班次可能超過 PostgREST 單次上限,必須分頁讀完,否則薪資會靜默少算。
+  const buildShiftsQuery = () => {
+    const query = supabase
+      .from("shifts")
+      .select("staff_id, counter_id, starts_at, ends_at")
+      .gte("shift_date", startDate)
+      .lt("shift_date", endDate)
+      .order("id");
 
-  let ordersQuery = supabase
-    .from("orders")
-    .select("counter_id, received_amount, created_at, order_sellers(seller_id, position)")
-    .eq("status", "completed")
-    .gte("created_at", taipeiDayStart(startDate))
-    .lt("created_at", taipeiDayStart(endDate));
+    return counterId ? query.eq("counter_id", counterId) : query;
+  };
 
-  if (counterId) {
-    shiftsQuery = shiftsQuery.eq("counter_id", counterId);
-    ordersQuery = ordersQuery.eq("counter_id", counterId);
-  }
+  const buildOrdersQuery = () => {
+    const query = supabase
+      .from("orders")
+      .select("counter_id, received_amount, created_at, order_sellers(seller_id, position)")
+      .eq("status", "completed")
+      .gte("created_at", taipeiDayStart(startDate))
+      .lt("created_at", taipeiDayStart(endDate))
+      .order("created_at")
+      .order("id");
+
+    return counterId ? query.eq("counter_id", counterId) : query;
+  };
 
   const [shiftsResult, ordersResult, profilesResult, tierSets] = await Promise.all([
-    shiftsQuery,
-    ordersQuery,
+    fetchAllPages(buildShiftsQuery),
+    fetchAllPages(buildOrdersQuery),
     supabase
       .from("profiles")
       .select("id, display_name, salary_type, hourly_wage, monthly_salary, commission_mode, is_active")

@@ -8,6 +8,7 @@ import {
 } from "@/lib/backend/query-helpers";
 import { requireRole } from "@/lib/auth/guards";
 import { writeAuditLog } from "@/lib/backend/audit";
+import { fetchAllPages } from "@/lib/backend/fetch-all-pages";
 import { createSupabaseAdminClient, hasSupabaseAdminEnv } from "@/lib/db/server";
 import { counters as sampleCounters } from "@/lib/domain/sample-data";
 
@@ -51,12 +52,16 @@ export async function GET(request: Request) {
       .from("counter_monthly_targets")
       .select("counter_id, target_amount")
       .eq("month", `${month}-01`),
-    supabase
-      .from("orders")
-      .select("counter_id, received_amount")
-      .eq("status", "completed")
-      .gte("created_at", taipeiDayStart(startDate))
-      .lt("created_at", taipeiDayStart(endDate))
+    fetchAllPages(() =>
+      supabase
+        .from("orders")
+        .select("counter_id, received_amount")
+        .eq("status", "completed")
+        .gte("created_at", taipeiDayStart(startDate))
+        .lt("created_at", taipeiDayStart(endDate))
+        .order("created_at")
+        .order("id")
+    )
   ]);
 
   const error = countersResult.error ?? targetsResult.error ?? ordersResult.error;

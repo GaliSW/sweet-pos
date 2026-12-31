@@ -14,6 +14,7 @@ import {
 } from "@/lib/backend/query-helpers";
 import { requireRole } from "@/lib/auth/guards";
 import { fetchCommissionTierSets, resolveTiers } from "@/lib/backend/commission";
+import { fetchAllPages } from "@/lib/backend/fetch-all-pages";
 import { mapOrderSellers } from "@/lib/backend/order-sellers";
 import { createSupabaseAdminClient, hasSupabaseAdminEnv } from "@/lib/db/server";
 import {
@@ -441,34 +442,6 @@ async function buildSalesAnalytics(
       orderCount: Number(row.orderCount)
     }))
   };
-}
-
-const PAGE_SIZE = 1000;
-
-// PostgREST 超過 max_rows 會直接截斷且不報錯(正式區上限 1000),
-// 區間一拉長就會靜默少算。這裡逐頁撈到不滿一頁為止。
-async function fetchAllPages<Row>(
-  build: () => {
-    range: (
-      from: number,
-      to: number
-    ) => PromiseLike<{ data: Row[] | null; error: { message: string } | null }>;
-  }
-): Promise<{ data: Row[]; error: { message: string } | null }> {
-  const rows: Row[] = [];
-
-  for (let offset = 0; ; offset += PAGE_SIZE) {
-    const { data, error } = await build().range(offset, offset + PAGE_SIZE - 1);
-
-    if (error) return { data: rows, error };
-
-    const page = data ?? [];
-    rows.push(...page);
-
-    if (page.length < PAGE_SIZE) break;
-  }
-
-  return { data: rows, error: null };
 }
 
 function buildSummaryFromDaily(rows: DailyPerformanceRow[]): ReportSummary {
