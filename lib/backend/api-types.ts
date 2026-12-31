@@ -237,3 +237,13 @@ export type UpsertPaymentMethodInput = {
   isActive?: boolean;
   sortOrder?: number;
 };
+
+export type UpsertShiftTypeInput = {
+  code?: string;
+  name: string;
+  startsAt: string;
+  endsAt: string;
+  isRequired?: boolean;
+  isActive?: boolean;
+  sortOrder?: number;
+};
