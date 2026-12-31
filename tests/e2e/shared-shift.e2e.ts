@@ -114,3 +114,69 @@ describe("班別與排班設定", () => {
     expect(denied.ok).toBe(false);
   });
 });
+
+function saveShift(shiftCode: string, staffIds: string[], extra: Record<string, unknown> = {}) {
+  return manager.post("/api/shifts", {
+    counterId,
+    staffIds,
+    shiftDate: taipeiToday(),
+    shiftCode,
+    startsAt: "00:00",
+    endsAt: "23:59",
+    published: true,
+    ...extra
+  });
+}
+
+function setSettings(splitEnabled: boolean, maxConcurrentStaff: number) {
+  return manager.patch("/api/schedule-settings", { splitEnabled, maxConcurrentStaff });
+}
+
+async function onDutyIds(): Promise<string[]> {
+  const result = await staff.get(`/api/shifts/on-duty?counterId=${counterId}`);
+  expect(result.ok).toBe(true);
+  return ((result.data as any).sellers as any[]).map((seller) => seller.id).sort();
+}
+
+describe("排班人數上限", () => {
+  it("跨班別合計 3 人可發布,第 4 人被擋且不影響原班表", async () => {
+    expect((await saveShift("morning", [SEED.staffA, SEED.staffB])).ok).toBe(true);
+    expect((await saveShift("midday", [SEED.staffC])).ok).toBe(true);
+
+    const blocked = await saveShift("evening", [MANAGER_ID]);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.error).toContain("超過上限 3 人");
+
+    // 覆寫既有班段被擋時,原班段必須保留
+    expect((await saveShift("midday", [SEED.staffC, MANAGER_ID])).ok).toBe(false);
+    const shifts = await manager.get(
+      `/api/shifts?counterId=${counterId}&month=${taipeiToday().slice(0, 7)}`
+    );
+    const midday = ((shifts.data as any).shifts as any[]).filter(
+      (shift) => shift.shiftCode === "midday"
+    );
+    expect(midday.map((shift) => shift.staffId)).toEqual([SEED.staffC]);
+    expect(midday[0].shiftLabel).toBeTruthy();
+  });
+
+  it("超過上限的班可存草稿,但不可發布整月", async () => {
+    expect((await saveShift("evening", [MANAGER_ID], { published: false })).ok).toBe(true);
+    const published = await manager.post("/api/shifts/publish", {
+      month: taipeiToday().slice(0, 7),
+      counterId
+    });
+    expect(published.ok).toBe(false);
+    expect((await saveShift("evening", [])).ok).toBe(true);
+  });
+
+  it("同一人班次重疊時不可發布", async () => {
+    const result = await saveShift("evening", [SEED.staffA]);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("重疊班次");
+  });
+
+  it("不存在的班別回可讀錯誤", async () => {
+    const result = await saveShift("nope", [SEED.staffA]);
+    expect(result.error).toBe("找不到班別，請重新整理後再試");
+  });
+});

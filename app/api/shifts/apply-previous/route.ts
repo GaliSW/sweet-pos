@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { ApplyPreviousScheduleInput } from "@/lib/backend/api-types";
 import { requireRole } from "@/lib/auth/guards";
 import { monthRange, previousMonth } from "@/lib/backend/query-helpers";
+import { fetchShiftTypes } from "@/lib/backend/schedule-config";
 import { createSupabaseAdminClient, hasSupabaseAdminEnv } from "@/lib/db/server";
 
 export async function POST(request: Request) {
@@ -44,8 +45,26 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
   }
 
+  let activeCodes: Set<string>;
+
+  try {
+    const shiftTypes = await fetchShiftTypes(supabase);
+    activeCodes = new Set(shiftTypes.filter((type) => type.isActive).map((type) => type.code));
+  } catch (typesError) {
+    return NextResponse.json(
+      { ok: false, error: (typesError as Error).message },
+      { status: 500 }
+    );
+  }
+
+  // 已停用的班別不再帶入新月份
+  const applicableShifts = (previousShifts ?? []).filter((shift) =>
+    activeCodes.has(shift.shift_code as string)
+  );
+  const skippedCount = (previousShifts ?? []).length - applicableShifts.length;
+
   const targetDays = daysInMonth(input.month);
-  const rows = (previousShifts ?? [])
+  const rows = applicableShifts
     .map((shift) => {
       const dayOfMonth = String(shift.shift_date).slice(8, 10);
 
@@ -79,6 +98,7 @@ export async function POST(request: Request) {
     ok: true,
     data: {
       appliedCount: rows.length,
+      skippedCount,
       sourceMonth,
       source: "supabase"
     }

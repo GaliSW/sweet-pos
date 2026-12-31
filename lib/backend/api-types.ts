@@ -89,11 +89,12 @@ export type UpdateInventoryMovementInput = {
   note?: string;
 };
 
-export type ShiftCode = "morning" | "evening";
+// 班別由 shift_types 表設定,值為該表的 code。
+export type ShiftCode = string;
 
 export type UpsertShiftInput = {
   counterId: string;
-  // 共班:同班段可排最多 2 人(空陣列 = 清空該班段);staffId 為舊格式相容
+  // 共班:同班段可排多人(空陣列 = 清空該班段);staffId 為舊格式相容
   staffIds?: (string | null)[];
   staffId?: string | null;
   shiftDate: string;
