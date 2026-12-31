@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { PublishShiftsInput } from "@/lib/backend/api-types";
 import { requireRole } from "@/lib/auth/guards";
+import { fetchAllPages } from "@/lib/backend/fetch-all-pages";
 import { monthRange } from "@/lib/backend/query-helpers";
 import { fetchScheduleSettings } from "@/lib/backend/schedule-config";
 import { createSupabaseAdminClient, hasSupabaseAdminEnv } from "@/lib/db/server";
@@ -31,11 +32,15 @@ export async function POST(request: Request) {
   const supabase = createSupabaseAdminClient();
   const [startDate, endDate] = monthRange(input.month);
 
-  const { data: shifts, error } = await supabase
-    .from("shifts")
-    .select("id, counter_id, staff_id, shift_date, shift_code, starts_at, ends_at, published")
-    .gte("shift_date", startDate)
-    .lt("shift_date", endDate);
+  // 檢查範圍是全部櫃位的整月班次,必須分頁讀完,否則超過單次上限的衝突會漏掉
+  const { data: shifts, error } = await fetchAllPages(() =>
+    supabase
+      .from("shifts")
+      .select("id, counter_id, staff_id, shift_date, shift_code, starts_at, ends_at, published")
+      .gte("shift_date", startDate)
+      .lt("shift_date", endDate)
+      .order("id")
+  );
 
   if (error) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
@@ -71,26 +76,26 @@ export async function POST(request: Request) {
     );
   }
 
-  const targetIds = (shifts ?? [])
-    .filter((shift) => !shift.published)
-    .filter((shift) => !input.counterId || shift.counter_id === input.counterId)
-    .map((shift) => shift.id as string);
+  // 以條件更新而非 .in(班次編號):班次一多會讓網址過長而發布失敗
+  let publishQuery = supabase
+    .from("shifts")
+    .update({ published: true }, { count: "exact" })
+    .gte("shift_date", startDate)
+    .lt("shift_date", endDate)
+    .eq("published", false);
 
-  if (targetIds.length > 0) {
-    const { error: updateError } = await supabase
-      .from("shifts")
-      .update({ published: true })
-      .in("id", targetIds);
+  if (input.counterId) publishQuery = publishQuery.eq("counter_id", input.counterId);
 
-    if (updateError) {
-      return NextResponse.json({ ok: false, error: updateError.message }, { status: 400 });
-    }
+  const { count: publishedCount, error: updateError } = await publishQuery;
+
+  if (updateError) {
+    return NextResponse.json({ ok: false, error: updateError.message }, { status: 400 });
   }
 
   return NextResponse.json({
     ok: true,
     data: {
-      publishedCount: targetIds.length,
+      publishedCount: publishedCount ?? 0,
       conflicts: [],
       source: "supabase"
     }
