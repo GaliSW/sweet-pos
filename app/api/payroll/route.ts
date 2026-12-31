@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { PayrollRow } from "@/lib/backend/api-types";
 import {
   monthRange,
+  roundCurrency,
   shiftDurationHours,
   taipeiDate,
   taipeiDayStart
@@ -10,6 +11,7 @@ import { requireRole } from "@/lib/auth/guards";
 import { fetchCommissionTierSets, resolveTiers } from "@/lib/backend/commission";
 import { createSupabaseAdminClient, hasSupabaseAdminEnv } from "@/lib/db/server";
 import { calculateBasePay, calculateCommissionByTiers } from "@/lib/domain/pos-rules";
+import { splitAmount } from "@/lib/domain/shift-rules";
 
 export async function GET(request: Request) {
   const guard = await requireRole("manager");
@@ -46,7 +48,7 @@ export async function GET(request: Request) {
 
   let ordersQuery = supabase
     .from("orders")
-    .select("seller_id, seller2_id, counter_id, received_amount, created_at")
+    .select("counter_id, received_amount, created_at, order_sellers(seller_id, position)")
     .eq("status", "completed")
     .gte("created_at", taipeiDayStart(startDate))
     .lt("created_at", taipeiDayStart(endDate));
@@ -129,15 +131,23 @@ export async function GET(request: Request) {
   const sellerMonthReceived = new Map<string, number>();
 
   for (const order of ordersResult.data ?? []) {
-    // 共班訂單掛兩位銷售,實收金額均分計入各自的日業績
-    const sellerIds = [order.seller_id, order.seller2_id].filter(Boolean) as string[];
-    const share = Number(order.received_amount) / sellerIds.length;
+    // 共班訂單由所有銷售人員均分,與報表使用同一個函式
+    const sellerIds = [...(order.order_sellers ?? [])]
+      .sort((left, right) => left.position - right.position)
+      .map((seller) => seller.seller_id as string);
+    const shares = splitAmount(Number(order.received_amount), sellerIds.length);
     const date = taipeiDate(order.created_at);
 
-    for (const sellerId of sellerIds) {
+    for (const [index, sellerId] of sellerIds.entries()) {
       const key = `${date}|${sellerId}`;
-      sellerDayReceived.set(key, (sellerDayReceived.get(key) ?? 0) + share);
-      sellerMonthReceived.set(sellerId, (sellerMonthReceived.get(sellerId) ?? 0) + share);
+      sellerDayReceived.set(
+        key,
+        roundCurrency((sellerDayReceived.get(key) ?? 0) + shares[index])
+      );
+      sellerMonthReceived.set(
+        sellerId,
+        roundCurrency((sellerMonthReceived.get(sellerId) ?? 0) + shares[index])
+      );
     }
   }
 

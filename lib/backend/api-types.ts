@@ -13,7 +13,9 @@ export type CreateOrderItemInput = {
 
 export type CreateOrderInput = {
   counterId: string;
-  // 銷售人員由後端依當下班表帶入;店長補單時可指定(見 backfill)
+  // 銷售人員由後端依當下班表判定;店長補單時可指定
+  sellerIds?: string[];
+  // 舊格式相容:部署當下還開著的舊頁面仍會送這兩個欄位
   sellerId?: string;
   seller2Id?: string | null;
   cashierId?: string;

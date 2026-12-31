@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/auth/guards";
+import { joinSellerNames, mapOrderSellers } from "@/lib/backend/order-sellers";
 import { relationDisplayName, relationName } from "@/lib/backend/query-helpers";
 import { createSupabaseAdminClient, hasSupabaseAdminEnv } from "@/lib/db/server";
 import { resolvePaymentLabel } from "@/lib/domain/payment-methods";
@@ -30,13 +31,13 @@ export async function GET(request: Request) {
     supabase
       .from("orders")
       .select(
-        "id, order_no, created_at, payment_method, sales_amount, bundle_discount_amount, discount_amount, received_amount, status, void_reason, seller:profiles!orders_seller_id_fkey(display_name), seller2:profiles!orders_seller2_id_fkey(display_name)"
+        "id, order_no, created_at, payment_method, sales_amount, bundle_discount_amount, discount_amount, received_amount, status, void_reason, sellers:order_sellers(seller_id, position, profiles(display_name))"
       )
       .eq("counter_id", counterId)
       .order("created_at"),
     supabase
       .from("shifts")
-      .select("shift_date, shift_code, starts_at, ends_at, published, profiles(display_name)")
+      .select("shift_date, shift_code, starts_at, ends_at, published, profiles(display_name), shift_types(name)")
       .eq("counter_id", counterId)
       .order("shift_date"),
     supabase
@@ -98,8 +99,7 @@ export async function GET(request: Request) {
       orders: (ordersResult.data ?? []).map((order) => ({
         orderNo: order.order_no,
         createdAt: order.created_at,
-        sellerName: relationDisplayName(order.seller),
-        seller2Name: relationDisplayName(order.seller2),
+        sellerName: joinSellerNames(mapOrderSellers(order.sellers)),
         paymentMethod: order.payment_method,
         paymentLabel: resolvePaymentLabel(
           order.payment_method as string,
@@ -116,6 +116,7 @@ export async function GET(request: Request) {
       shifts: (shiftsResult.data ?? []).map((shift) => ({
         shiftDate: shift.shift_date,
         shiftCode: shift.shift_code,
+        shiftLabel: relationName(shift.shift_types),
         staffName: relationDisplayName(shift.profiles),
         startsAt: shift.starts_at,
         endsAt: shift.ends_at,

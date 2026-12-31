@@ -7,7 +7,6 @@ import type {
 } from "@/lib/backend/api-types";
 import {
   nextDay,
-  relationDisplayName,
   relationName,
   roundCurrency,
   taipeiDate,
@@ -15,11 +14,13 @@ import {
 } from "@/lib/backend/query-helpers";
 import { requireRole } from "@/lib/auth/guards";
 import { fetchCommissionTierSets, resolveTiers } from "@/lib/backend/commission";
+import { mapOrderSellers } from "@/lib/backend/order-sellers";
 import { createSupabaseAdminClient, hasSupabaseAdminEnv } from "@/lib/db/server";
 import {
   calculateCommissionByTiers,
   calculateDailyCommission
 } from "@/lib/domain/pos-rules";
+import { splitAmount } from "@/lib/domain/shift-rules";
 
 export async function GET(request: Request) {
   // 店長看全部;一般員工僅回傳自己的業績(不含櫃位目標)。
@@ -54,7 +55,7 @@ export async function GET(request: Request) {
     let query = supabase
       .from("orders")
       .select(
-        "id, created_at, seller_id, seller2_id, counter_id, discount_id, sales_amount, bundle_discount_amount, discount_amount, manual_discount_amount, received_amount, seller:profiles!orders_seller_id_fkey(display_name), seller2:profiles!orders_seller2_id_fkey(display_name), counters(name)"
+        "id, created_at, counter_id, discount_id, sales_amount, bundle_discount_amount, discount_amount, manual_discount_amount, received_amount, sellers:order_sellers(seller_id, position, profiles(display_name)), mine:order_sellers(seller_id), counters(name)"
       )
       .eq("status", "completed")
       .gte("created_at", taipeiDayStart(from))
@@ -67,7 +68,8 @@ export async function GET(request: Request) {
     }
 
     if (isStaff && guard.profile) {
-      query = query.or(`seller_id.eq.${guard.profile.id},seller2_id.eq.${guard.profile.id}`);
+      // 篩選只作用在 mine;sellers 必須保留完整名單,否則均分人數會算錯
+      query = query.eq("mine.seller_id", guard.profile.id).not("mine", "is", null);
     }
 
     return query;
@@ -100,13 +102,8 @@ export async function GET(request: Request) {
   const orders = (orderRowsResult.data ?? []).map((order) => ({
     id: order.id as string,
     date: taipeiDate(order.created_at),
-    // 共班訂單掛兩位銷售,業績金額由兩人均分
-    sellers: [
-      { id: order.seller_id as string, name: relationDisplayName(order.seller) },
-      ...(order.seller2_id
-        ? [{ id: order.seller2_id as string, name: relationDisplayName(order.seller2) }]
-        : [])
-    ],
+    // 共班訂單由所有銷售人員均分
+    sellers: mapOrderSellers(order.sellers),
     counterId: order.counter_id as string,
     counterName: relationName(order.counters),
     discountId: order.discount_id as string | null,
@@ -133,12 +130,14 @@ export async function GET(request: Request) {
 
   for (const order of orders) {
     const month = order.date.slice(0, 7);
-    const share = 1 / order.sellers.length;
+    const salesShares = splitAmount(order.salesAmount, order.sellers.length);
+    const discountShares = splitAmount(order.discountAmount, order.sellers.length);
+    const receivedShares = splitAmount(order.receivedAmount, order.sellers.length);
 
-    for (const seller of order.sellers) {
-      const salesShare = roundCurrency(order.salesAmount * share);
-      const discountShare = roundCurrency(order.discountAmount * share);
-      const receivedShare = roundCurrency(order.receivedAmount * share);
+    for (const [index, seller] of order.sellers.entries()) {
+      const salesShare = salesShares[index];
+      const discountShare = discountShares[index];
+      const receivedShare = receivedShares[index];
 
       const dailyKey = `${order.date}|${seller.id}|${order.counterId}`;
       const dailyRow =
@@ -196,7 +195,7 @@ export async function GET(request: Request) {
     );
   }
 
-  // 抽成:日結員工「當日 × 個人」合計(共班已各半)套級距後按列分攤;
+  // 抽成:日結員工「當日 × 個人」合計(共班已均分)套級距後按列分攤;
   // 月結員工(commission_mode = monthly)以月總實收套級距,每日列只標示「月結」。
   for (const row of daily.values()) {
     row.commissionMode = commissionModeById.get(row.sellerId) ?? "daily";
@@ -243,7 +242,7 @@ export async function GET(request: Request) {
   let dailyRows = sortDaily(Array.from(daily.values()));
   let monthlyRows = sortMonthly(Array.from(monthly.values()));
 
-  // 員工只看到自己的列(共班訂單只顯示自己的那一半)
+  // 員工只看到自己的列(共班訂單只顯示自己的份額)
   if (isStaff && guard.profile) {
     const selfId = guard.profile.id;
     dailyRows = dailyRows.filter((row) => row.sellerId === selfId);

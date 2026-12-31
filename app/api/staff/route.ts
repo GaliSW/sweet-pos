@@ -223,11 +223,15 @@ export async function DELETE(request: Request) {
 
   const supabase = createSupabaseAdminClient();
   const beforeSnapshot = await fetchStaffSnapshot(supabase, input.id);
-  const [ordersResult, shiftsResult, movementsResult] = await Promise.all([
+  const [ordersResult, sharesResult, shiftsResult, movementsResult] = await Promise.all([
     supabase
       .from("orders")
       .select("id", { count: "exact", head: true })
       .or(`seller_id.eq.${input.id},cashier_id.eq.${input.id}`),
+    supabase
+      .from("order_sellers")
+      .select("order_id", { count: "exact", head: true })
+      .eq("seller_id", input.id),
     supabase.from("shifts").select("id", { count: "exact", head: true }).eq("staff_id", input.id),
     supabase
       .from("inventory_movements")
@@ -235,14 +239,18 @@ export async function DELETE(request: Request) {
       .or(`created_by.eq.${input.id},reviewed_by.eq.${input.id}`)
   ]);
 
-  const error = ordersResult.error ?? shiftsResult.error ?? movementsResult.error;
+  const error =
+    ordersResult.error ?? sharesResult.error ?? shiftsResult.error ?? movementsResult.error;
 
   if (error) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
   }
 
   const referenceCount =
-    (ordersResult.count ?? 0) + (shiftsResult.count ?? 0) + (movementsResult.count ?? 0);
+    (ordersResult.count ?? 0) +
+    (sharesResult.count ?? 0) +
+    (shiftsResult.count ?? 0) +
+    (movementsResult.count ?? 0);
 
   if (referenceCount > 0) {
     const { error: deactivateError } = await supabase
