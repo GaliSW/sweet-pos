@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { UpsertShiftInput } from "@/lib/backend/api-types";
 import { requireRole } from "@/lib/auth/guards";
+import { fetchAllPages } from "@/lib/backend/fetch-all-pages";
 import { fetchScheduleSettings } from "@/lib/backend/schedule-config";
 import { createSupabaseAdminClient, hasSupabaseAdminEnv } from "@/lib/db/server";
 import { detectShiftConflicts } from "@/lib/domain/pos-rules";
@@ -29,19 +30,24 @@ export async function GET(request: Request) {
   }
 
   const supabase = createSupabaseAdminClient();
-  let query = supabase
-    .from("shifts")
-    .select("id, counter_id, staff_id, shift_date, shift_code, starts_at, ends_at, published, counters(name), profiles(display_name), shift_types(name)")
-    .gte("shift_date", startDate)
-    .lt("shift_date", endDate)
-    .order("shift_date", { ascending: true })
-    .order("starts_at", { ascending: true });
+  const buildQuery = () => {
+    let query = supabase
+      .from("shifts")
+      .select("id, counter_id, staff_id, shift_date, shift_code, starts_at, ends_at, published, counters(name), profiles(display_name), shift_types(name)")
+      .gte("shift_date", startDate)
+      .lt("shift_date", endDate)
+      .order("shift_date", { ascending: true })
+      .order("starts_at", { ascending: true })
+      .order("id");
 
-  if (staffId) query = query.eq("staff_id", staffId);
-  if (counterId) query = query.eq("counter_id", counterId);
-  if (isStaff) query = query.eq("published", true);
+    if (staffId) query = query.eq("staff_id", staffId);
+    if (counterId) query = query.eq("counter_id", counterId);
+    if (isStaff) query = query.eq("published", true);
 
-  const { data, error } = await query;
+    return query;
+  };
+
+  const { data, error } = await fetchAllPages(buildQuery);
 
   if (error) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
