@@ -57,6 +57,10 @@ Without env vars the app falls back to demo mode (role buttons on `/login`).
 - `POST /api/orders` for POS order submission.
 - `GET/POST/PATCH /api/inventory` for inventory movements and manager review.
 - `GET/POST /api/shifts` for schedule reads and per-slot upserts.
+- `GET/POST/PATCH /api/shift-types` for configurable shift types (deactivate only, no delete).
+- `GET/PATCH /api/schedule-settings` for the revenue split toggle and the per-counter concurrent staff limit.
+- POS orders split revenue equally across everyone on duty at order time (`order_sellers`);
+  the registrar gets the full amount when nobody is on duty or splitting is off.
 - `POST /api/shifts/publish` to validate conflicts and publish a month.
 - `POST /api/shifts/apply-previous` to copy the previous month schedule as drafts.
 - `GET /api/reports` for daily/monthly performance, summary KPIs, and counter targets.
