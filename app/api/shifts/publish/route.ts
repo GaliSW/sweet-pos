@@ -4,6 +4,7 @@ import { requireRole } from "@/lib/auth/guards";
 import { monthRange } from "@/lib/backend/query-helpers";
 import { createSupabaseAdminClient, hasSupabaseAdminEnv } from "@/lib/db/server";
 import { detectShiftConflicts } from "@/lib/domain/pos-rules";
+import { defaultScheduleSettings } from "@/lib/domain/shift-rules";
 
 export async function POST(request: Request) {
   const guard = await requireRole("manager");
@@ -46,10 +47,10 @@ export async function POST(request: Request) {
       staffId: shift.staff_id as string,
       counterId: shift.counter_id as string,
       date: shift.shift_date as string,
-      shiftCode: shift.shift_code as string,
       startsAt: shift.starts_at as string,
       endsAt: shift.ends_at as string
-    }))
+    })),
+    defaultScheduleSettings.maxConcurrentStaff
   );
 
   if (conflicts.length > 0) {
