@@ -66,6 +66,8 @@ export function InventoryMovementForm() {
   const [movementType, setMovementType] = useState<InventoryMovementType>("opening_count");
   const [itemKey, setItemKey] = useState(fallbackItems[0]?.key ?? "");
   const [counterId, setCounterId] = useState("");
+  // 切換櫃位後,前一個櫃位較晚回來的結果不可覆蓋目前櫃位
+  const latestCounterRef = useRef("");
   const [quantity, setQuantity] = useState("0");
   const [countedQuantity, setCountedQuantity] = useState("");
   const [note, setNote] = useState("");
@@ -106,6 +108,9 @@ export function InventoryMovementForm() {
   }, []);
 
   useEffect(() => {
+    latestCounterRef.current = counterId;
+    setMovements([]);
+    setSummary([]);
     if (counterId) void loadInventory();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [counterId]);
@@ -194,6 +199,8 @@ export function InventoryMovementForm() {
   async function loadInventory() {
     const response = await fetch(`/api/inventory?counterId=${counterId}`);
     const result = await response.json();
+
+    if (latestCounterRef.current !== counterId) return;
 
     if (!result.ok) {
       setStatus(result.error);

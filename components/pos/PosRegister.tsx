@@ -84,6 +84,8 @@ export function PosRegister() {
     fallbackCounters.map((counter) => ({ id: counter.id, name: counter.name }))
   );
   const [counterId, setCounterId] = useState("");
+  // 切換櫃位後,前一個櫃位較晚回來的結果不可覆蓋目前櫃位
+  const latestCounterRef = useRef("");
   const [sellerName, setSellerName] = useState("");
   const [onDuty, setOnDuty] = useState<{ names: string[]; splitEnabled: boolean } | null>(null);
   const [pendingGift, setPendingGift] = useState<Product | null>(null);
@@ -111,6 +113,9 @@ export function PosRegister() {
   }, []);
 
   useEffect(() => {
+    latestCounterRef.current = counterId;
+    setStockByKey(null);
+    setOnDuty(null);
     if (counterId) {
       void loadStock(counterId);
       void loadOnDuty(counterId);
@@ -135,6 +140,8 @@ export function PosRegister() {
         (response) => response.json()
       );
 
+      if (latestCounterRef.current !== targetCounterId) return;
+
       setOnDuty(
         result.ok && result.data.source === "supabase"
           ? {
@@ -144,7 +151,7 @@ export function PosRegister() {
           : null
       );
     } catch {
-      setOnDuty(null);
+      if (latestCounterRef.current === targetCounterId) setOnDuty(null);
     }
   }
 
@@ -161,6 +168,8 @@ export function PosRegister() {
       const result = await fetch(`/api/inventory?counterId=${targetCounterId}`).then((response) =>
         response.json()
       );
+
+      if (latestCounterRef.current !== targetCounterId) return;
 
       if (!result.ok || result.data.source !== "supabase") {
         setStockByKey(null);
@@ -182,7 +191,7 @@ export function PosRegister() {
 
       setStockByKey(next);
     } catch {
-      setStockByKey(null);
+      if (latestCounterRef.current === targetCounterId) setStockByKey(null);
     }
   }
 
