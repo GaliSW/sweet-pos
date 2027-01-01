@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import type { ShiftCode, UpsertShiftInput } from "@/lib/backend/api-types";
 import { counters as fallbackCounters, currentShiftStaff } from "@/lib/domain/sample-data";
@@ -41,6 +41,10 @@ export function SchedulePlanner() {
   }));
   const [shiftTypes, setShiftTypes] = useState<ShiftTypeOption[]>(defaultShiftTypes);
   const [assignments, setAssignments] = useState<Record<string, ShiftAssignment>>({});
+  // 切換櫃位或月份後,較晚回來的舊查詢結果不可覆蓋目前班表
+  const latestQueryRef = useRef("");
+  // 載入成功前班表是空的,此時儲存會清掉原有班次,故停用儲存按鈕
+  const [loaded, setLoaded] = useState(false);
   const [status, setStatus] = useState("讀取班表中...");
   const [saving, setSaving] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -84,6 +88,9 @@ export function SchedulePlanner() {
   }, [days]);
 
   useEffect(() => {
+    latestQueryRef.current = `${counterId}|${month}`;
+    setAssignments({});
+    setLoaded(false);
     if (counterId) void loadShifts();
   }, [counterId, month]);
 
@@ -165,6 +172,8 @@ export function SchedulePlanner() {
     const response = await fetch(`/api/shifts?counterId=${counterId}&month=${month}`);
     const result = await response.json();
 
+    if (latestQueryRef.current !== `${counterId}|${month}`) return;
+
     if (!result.ok) {
       setStatus(result.error);
       return;
@@ -192,6 +201,7 @@ export function SchedulePlanner() {
     }
 
     setAssignments(nextAssignments);
+    setLoaded(true);
     setStatus(result.data.source === "supabase" ? "已連線本地資料庫" : "Demo 模式");
   }
 
@@ -464,7 +474,7 @@ export function SchedulePlanner() {
           </button>
           <button
             className="secondary-action"
-            disabled={saving}
+            disabled={saving || !loaded}
             onClick={() => saveSelectedShift(false)}
             type="button"
           >
@@ -472,7 +482,7 @@ export function SchedulePlanner() {
           </button>
           <button
             className="primary-action slim"
-            disabled={saving}
+            disabled={saving || !loaded}
             onClick={() => saveSelectedShift(true)}
             type="button"
           >
